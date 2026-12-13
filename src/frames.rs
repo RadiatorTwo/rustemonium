@@ -467,6 +467,9 @@ fn log(frame: u64, pictures: u32, drawing: Duration, logic: Duration) {
         eprintln!(
             "frames {frame}: vertices of the depth lists at their exact place {fine}, whole {whole}, others {other}"
         );
+        for line in crate::pictures::turns_report() {
+            eprintln!("frames {frame}: turns of {line}");
+        }
         *s = (0, Duration::ZERO, Duration::ZERO, Duration::ZERO, 0);
     }
 }

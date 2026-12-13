@@ -9,7 +9,7 @@
 0x412000 camera_matrix  the camera's matrix 0x46ce90 (rotation by 0x410410, translation at 0x46ceb4 = -(R · place) >> 12) from the view's place and angles; writes 0x46ce60..0x46cfdc
 0x4356c0 camera_move  moves the camera (counter [view+0x48])
 0x4358e0 camera_look  moves the camera's target (counter 0x814cc4)
-0x4128b0 draw_objects  the object tree, recursive: a handler per object, its first child at +8, the next at +4; the place by kind [obj+0xc]: 0/5 at +0x10, 2/4/6 at +0x14, 7 at +0x18, 8 at +0x1c (x, y, z relative to the parent); kind 5 a quaternion at +0x28 (w, x, y, z, 0x8000 = 1)
+0x4128b0 draw_objects  the object tree, recursive: a handler per object, its first child at +8, the next at +4; the place by kind [obj+0xc]: 0/5 at +0x10, 2/4/6 at +0x14, 7 at +0x18, 8 at +0x1c (x, y, z relative to the parent); a quaternion (w, x, y, z, 0x8000 = 1; 0x410300) for kind 0 at +0x4c, 2 at +0x20, 5 at +0x28; kinds 3 and 9 no place of their own: the parent's matrix, copied by 3 to [+0x20], by 9 to its record [+0x24] (0x414730)
 0x40c020 draw_players  the players' list 0x81915c (the next at +0); type 1 blinks (0x424570); a player's place at +0x10 (relative to [+0x84]'s matrix [+0x24] when there is one), its turn at +0x4c: 0x10000 there means angles at +0x50/+0x54/+0x58 (16 bit, 4096 a turn; 0x40c8e0, 0x40bd40), else a quaternion w, x, y, z (0x8000 = 1); bounding sphere +0x34..+0x40; then its children (0x40fa90)
 0x40fa90 draw_player_parts  a player's children ([player+8], a tree like the level's: first child +8, next +4): the body's parts, kind 5 with a quaternion at +0x28 (the animation); writes points of the parts to the list at [player+0xa0] (0x475284)
 0x433ac0 look_angles  the camera's angles from target minus place: turn [view+0x2a] (0x4149a0), tilt [view+0x28] (0x414a30, negated, & 0xfff)
@@ -60,3 +60,5 @@
 0x472140 key_table  default keys: Enter 0x8000, F1 0x4000, NumLock, Esc, Ctrl 0x10, Space 0x40 (jump), Z 0x80, X 0x20/0x08, PgUp 0x4, A 0x1 (left), S 0x2 (right)
 0x4725d8 fullscreen  the start dialog's choice; the window procedure positions the window when 0
 0x816170 paused  1 while the pause menu is up
+0x410300 quat_matrix  a quaternion (w, x, y, z; 0x8000 = 1) to a rotation times the parent's matrix; w = 0x8000: the parent's copied (no rotation)
+0x414730 matrix_record  writes a record from the current matrix: rotation transposed +0..+0x20, translation +0x24..+0x2c, its change since the last +0x30..+0x38

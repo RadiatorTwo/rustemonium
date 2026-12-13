@@ -79,6 +79,20 @@ are in recomp_kit 8cdb619 (relocations of combined images, DLL seeds, 6 imports)
       picture to picture changed by a median 0.15 px instead of 1.37 (`shift.py`, phase
       correlation), the sky's by 0.40 instead of 1.96 up and down; no cracks at 1280x960,
       16:9 too; all vertices of the depth lists placed exactly (`--frame-log`)
+- [x] turns between frames for all kinds of objects, and fast limbs (2026-12-13): kind 0 turns
+      by a quaternion at +0x4c, kind 2 at +0x20 (as 5 at +0x28; 0x4128b0 passes them to
+      0x410300, w = 0x8000 is none), both were drawn at 30 Hz (the map's turning things).
+      Limbs turning 60..150° in a frame are mixed now too (slerp, `MAX_TURN_DEG`). Kinds 3
+      and 9 have no place of their own (drawn with the parent's matrix, which they copy:
+      kind 3 to `[+0x20]`, kind 9 to its record `[+0x24]`, 0x414730), so they follow their
+      parent; none in Skull Fortress or on the map. `--frame-log` shows how evenly turns are
+      drawn ("turns of", the largest step of a turn from picture to picture): limbs >= 60°
+      1.000 (30 Hz) before, 0.08..0.19 now; the map's kind 0 0.23..0.31 with ~16..20 pictures
+      a frame. Found along the way: at 480 Hz a logic frame had room for 16.7 pictures but
+      `LogicClock::frame` (crates/win32 tween.rs) stopped at 16: each logic frame's start had
+      7.2 ms without a picture (1.6 ms elsewhere; the speed was right, a picture was missing).
+      Now up to 64: 2.1 ms there (median), 17..21 pictures a frame. A candidate for recomp_kit
+      too (ask)
 - [ ] launcher in the game's look (`launcher/src/look.rs`)
 - [ ] gamepad
 - [ ] release (tag `v*`)
@@ -93,10 +107,11 @@ are in recomp_kit 8cdb619 (relocations of combined images, DLL seeds, 6 imports)
 - The pause menu (Escape) is a Windows menu bar on the window: check that it shows and that
   Resume and the Options dialogs work (not checked yet).
 - Main menu: the mouse could choose New Game / Password (the game has no mouse there).
-- Pictures between frames: objects of kinds 3 and 9 (place unknown) step at 30 Hz, and so do
-  limbs turning more than 60° in a frame (`MAX_TURN_COS`). The menus stay at 15 fps (their own
-  loop). A level played by hand was not checked again (the scripted input did not get into
-  one: Space on the map went back to "Press X to switch player"); the demo is a level.
+- Pictures between frames: turns of more than 150° in a frame still step (rare: ~0.01 a
+  frame in the demo). Kinds 3 and 9 were not seen in a level yet (only Skull Fortress and the
+  map checked): a player riding a kind 9 (0x413dba puts the player's place into the
+  platform's frame and back) is not checked between frames. The menus stay at 15 fps (their
+  own loop).
 - Sporadic logic frames of 40-70 ms (also with `--no-pictures`: the drawing of a logic frame
   took 23-77 ms): seen with 50-70% CPU load from other programs, not found in quiet runs.
 
@@ -119,6 +134,11 @@ are in recomp_kit 8cdb619 (relocations of combined images, DLL seeds, 6 imports)
   guest clock (`recomp::rt::set_rdtsc_clock`, set to `kernel32::guest_ns` in run.rs). A
   candidate for recomp_kit too (ask).
 - Frame rates: the main menu runs at 15 fps, a level at 30 fps (`--sample`).
+- Scripted input into a level: `4000:Escape 6000:Escape` skip the intros, `9000:Enter` New
+  Game, then on the map Enter (twice, ~5 s apart) and Enter again at "Press Spacebar to enter
+  level" (~22 s) starts Skull Fortress. A PowerShell script's parameter must not be called
+  `$input` (PowerShell's own variable: the input file then held only `close`, and it looked
+  as if the game took no keys).
 - Pictures between frames: an object's +0x28 is a quaternion only for kind 5 (the player's is
   something else), and its place is at +0x10..+0x1c by kind (0x4128b0). The player lies at an
   unaligned address. Whole camera angles (4096 a turn) made the picture shake while turning:

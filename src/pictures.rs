@@ -12,8 +12,9 @@
 //!   own first child at +8), the players' list (`PLAYERS`, the next at +0) and the player in
 //!   control (`PLAYER`, not always 4-aligned). An object's place (x, y, z, relative to its
 //!   parent) is where its kind (`[object + 0xc]`) keeps it (`place_offset`, as 0x4128b0 draws
-//!   it); kind 5 has a rotation at +0x28 (a quaternion w, x, y, z, 0x8000 = 1; w = 0x8000 alone:
-//!   none). The other kinds' +0x28 is something else.
+//!   it), its rotation too (`rotation_offset`: a quaternion w, x, y, z, 0x8000 = 1; w = 0x8000:
+//!   none, the rest is then something else). Kinds 3 and 9 have no place of their own: they are
+//!   drawn with their parent's matrix and so follow it.
 //! - The players (0x40c020 draws them): the place at +0x10, the turn at +0x4c, three angles at
 //!   +0x50 when +0x4c is 0x10000, else a quaternion there. Their children (`[player + 8]`, a
 //!   tree drawn by 0x40fa90 like the level's) are the body's parts: their quaternions are the
@@ -48,8 +49,15 @@ const MOST: usize = 4096;
 /// put it while the player was drawn between frames: the player jumped ahead and slid back.)
 const MAX_STEP: i64 = 0x20000;
 
-/// The most a rotation turns in a frame to be interpolated (cos of half the turn: 60°).
-const MAX_TURN_COS: f64 = 0.866;
+/// The most a rotation turns in a frame to be interpolated (degrees). Limbs swing fast: in the
+/// demo some turned 60..150° in a frame (a few a second), and were left at 30 Hz by a limit of
+/// 60°. More than this is near a half turn, where the way round is not known (or a cut).
+const MAX_TURN_DEG: f64 = 150.0;
+
+/// cos of half of `MAX_TURN_DEG` (the quaternions' dot product).
+fn max_turn_cos() -> f64 {
+    (MAX_TURN_DEG / 2.0).to_radians().cos()
+}
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 struct Camera {
@@ -71,8 +79,8 @@ struct Pose {
 enum Rot {
     /// not known (or not turned)
     None,
-    /// a quaternion (w, x, y, z; 0x8000 = 1) at an offset: objects of `KIND_QUATERNION` at
-    /// +0x28, players at +0x4c
+    /// a quaternion (w, x, y, z; 0x8000 = 1) at an offset: objects at `rotation_offset`,
+    /// players at +0x4c
     Quat(u32, [i32; 4]),
     /// a player's three angles (+0x50, +0x54, +0x58; 4096 a turn, 16 bits used) when its +0x4c
     /// is `PLAYER_ANGLES`
@@ -112,12 +120,22 @@ fn write_camera(c: &Camera) {
     }
 }
 
-/// The kind of object (`[object + 0xc]`) whose rotation is a quaternion at +0x28 (0x4128b0);
-/// the others keep other things there.
-const KIND_QUATERNION: u8 = 5;
+/// Where an object of a kind (`[object + 0xc]`) keeps its rotation, a quaternion (0x4128b0
+/// passes it to 0x410300): kind 0 at +0x4c, 2 at +0x20, 5 at +0x28. Kinds 4, 6, 7 and 8 are
+/// not turned (or work their turn out while drawn).
+fn rotation_offset(kind: u8) -> Option<u32> {
+    match kind {
+        0 => Some(0x4c),
+        2 => Some(0x20),
+        5 => Some(0x28),
+        _ => None,
+    }
+}
 
 /// Where an object of a kind (`[object + 0xc]`) keeps its place (x, y, z), as 0x4128b0 draws
-/// it; None for kinds whose place is not known (3, 9): they are not interpolated.
+/// it. Kinds 3 and 9 have none: they are drawn with their parent's matrix (3 copies it to
+/// `[object + 0x20]`, 9 to the record at `[object + 0x24]`, 0x414730), so they follow their
+/// parent between frames; kind 1 is not drawn.
 fn place_offset(kind: u8) -> Option<u32> {
     match kind {
         0 | 5 => Some(0x10),
@@ -141,8 +159,8 @@ fn read_pose(o: u32, player: bool) -> Option<Pose> {
         } else {
             Rot::Quat(0x4c, std::array::from_fn(|k| d(0x4c + 4 * k as u32)))
         }
-    } else if kind == KIND_QUATERNION {
-        Rot::Quat(0x28, std::array::from_fn(|k| d(0x28 + 4 * k as u32)))
+    } else if let Some(r) = rotation_offset(kind) {
+        Rot::Quat(r, std::array::from_fn(|k| d(r + 4 * k as u32)))
     } else {
         Rot::None
     };
@@ -283,7 +301,8 @@ pub fn fractions() -> [f64; 3] {
     }
 }
 
-/// A quaternion (w, x, y, z; 0x8000 = 1) the short way; `w = 0x8000` with the rest 0 is none.
+/// A quaternion (w, x, y, z; 0x8000 = 1) the short way, at an even speed (slerp: big turns,
+/// the limbs', went faster in the middle mixed linearly).
 fn mix_rotation(a: &[i32; 4], b: &[i32; 4], alpha: u32) -> Option<[i32; 4]> {
     if a == b {
         return Some(*b);
@@ -299,17 +318,24 @@ fn mix_rotation(a: &[i32; 4], b: &[i32; 4], alpha: u32) -> Option<[i32; 4]> {
         qb = qb.map(|v| -v);
         dot = -dot;
     }
-    if dot < MAX_TURN_COS {
+    if dot < max_turn_cos() {
         return None;
     }
     let t = alpha as f64 / 256.0;
-    let q: [f64; 4] = std::array::from_fn(|i| qa[i] + (qb[i] - qa[i]) * t);
+    let half = dot.min(1.0).acos();
+    let (wa, wb) = if half < 1e-4 {
+        (1.0 - t, t)
+    } else {
+        let s = half.sin();
+        (((1.0 - t) * half).sin() / s, (t * half).sin() / s)
+    };
+    let q: [f64; 4] = std::array::from_fn(|i| qa[i] * wa + qb[i] * wb);
     let n = len(&q);
     Some(q.map(|v| (v / n * 32768.0).round() as i32))
 }
 
-/// The most a player's angle turns in a frame to be interpolated (60°, as `MAX_TURN_COS`).
-const MAX_TURN: i32 = 4096 / 6;
+/// The most a player's angle turns in a frame to be interpolated (as `MAX_TURN_DEG`).
+const MAX_TURN: i32 = (4096.0 * MAX_TURN_DEG / 360.0) as i32;
 
 /// An angle of 4096 a turn (16 bits used) the short way; kept in 0..4096 if both were.
 fn mix_turn(a: i32, b: i32, alpha: u32) -> Option<i32> {
@@ -375,14 +401,91 @@ pub fn place(alpha: Option<u32>) {
         if read_pose(o, *player) != Some(h.cur) {
             continue;
         }
-        if let Some(p) = mix_pose(&prev, &h.cur, alpha) {
-            if p != h.cur {
-                MIXED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let drawn = match mix_pose(&prev, &h.cur, alpha) {
+            Some(p) => {
+                if p != h.cur {
+                    MIXED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
+                write_pose(o, &p);
+                p
             }
-            write_pose(o, &p);
-        }
+            None => h.cur,
+        };
+        note_turn(o, *player, h.cur.rot, drawn.rot);
     }
     NOTED_N.fetch_add(n.objects.len() as u64, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The angle (degrees) between two quaternions (0x8000 = 1).
+fn turn_between(a: &[i32; 4], b: &[i32; 4]) -> f64 {
+    let f = |q: &[i32; 4]| q.map(|v| v as f64 / 32768.0);
+    let (a, b) = (f(a), f(b));
+    let len = |q: &[f64; 4]| q.iter().map(|v| v * v).sum::<f64>().sqrt();
+    let dot = (0..4).map(|i| a[i] * b[i]).sum::<f64>() / (len(&a) * len(&b));
+    2.0 * dot.abs().min(1.0).acos().to_degrees()
+}
+
+/// A rotation's steps from picture to picture in one logic frame: (the frame's rotation, the
+/// rotation last drawn, the largest step, all steps).
+type Steps = ([i32; 4], [i32; 4], f64, f64);
+
+/// By object; by group of objects and size of turn: largest steps, all steps, frames.
+static TURNS: Mutex<Option<(HashMap<u32, Steps>, HashMap<String, (f64, f64, u64)>)>> =
+    Mutex::new(None);
+
+/// `--frame-log`: how evenly an object's rotation is drawn over a logic frame: its largest step
+/// from picture to picture against the whole turn (1 at 30 Hz, 1 / pictures a frame at best).
+fn note_turn(o: u32, player: bool, cur: Rot, drawn: Rot) {
+    static ON: std::sync::LazyLock<bool> =
+        std::sync::LazyLock::new(|| recomp::config::env("FRAME_LOG").is_some());
+    let (true, Rot::Quat(_, c), Rot::Quat(_, d)) = (*ON, cur, drawn) else {
+        return;
+    };
+    let mut t = TURNS.lock().unwrap();
+    let (by_object, groups) = t.get_or_insert_with(Default::default);
+    if by_object.len() > 4 * MOST {
+        by_object.clear();
+    }
+    let e = by_object.entry(o).or_insert((c, d, 0.0, 0.0));
+    if e.0 != c {
+        // a new logic frame: the last one's steps
+        if e.3 > 0.5 {
+            let group = if player {
+                "players".to_string()
+            } else {
+                format!("kind {}", mem().rd8(o + 0xc))
+            };
+            let size = if e.3 >= 60.0 { ">= 60°" } else { "< 60°" };
+            let g = groups.entry(format!("{group}, {size}")).or_default();
+            g.0 += e.2;
+            g.1 += e.3;
+            g.2 += 1;
+        }
+        *e = (c, e.1, 0.0, 0.0);
+    }
+    let step = turn_between(&e.1, &d);
+    e.1 = d;
+    e.2 = e.2.max(step);
+    e.3 += step;
+}
+
+/// For `--frame-log`: the turns since the last call, a line a group.
+pub fn turns_report() -> Vec<String> {
+    let mut t = TURNS.lock().unwrap();
+    let Some((_, groups)) = t.as_mut() else {
+        return Vec::new();
+    };
+    let mut v: Vec<String> = groups
+        .drain()
+        .map(|(k, (largest, all, n))| {
+            format!(
+                "{k}: largest step {:.3} of the turn ({n} frames)",
+                largest / all
+            )
+        })
+        .collect();
+    v.sort();
+    v
 }
 
 /// Objects followed and objects put between frames, over all pictures (`--frame-log`).
@@ -534,7 +637,14 @@ mod tests {
             (0..4).all(|k| (m[k] - want[k]).abs() <= 40),
             "{m:?} {want:?}"
         );
-        // a quarter turn in a frame: not interpolated
-        assert_eq!(mix_rotation(&q(0.0), &q(90.0), 128), None);
+        // a limb's fast swing: 120° in a frame, a quarter of it at a quarter (slerp)
+        let m = mix_rotation(&q(0.0), &q(120.0), 64).unwrap();
+        let want = q(30.0);
+        assert!(
+            (0..4).all(|k| (m[k] - want[k]).abs() <= 40),
+            "{m:?} {want:?}"
+        );
+        // nearly a half turn in a frame: not interpolated
+        assert_eq!(mix_rotation(&q(0.0), &q(170.0), 128), None);
     }
 }
