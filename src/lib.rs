@@ -3,6 +3,7 @@
 
 pub mod frames;
 pub mod hooks;
+pub mod pad;
 pub mod pictures;
 pub mod subpixel;
 pub mod wide;
@@ -85,6 +86,11 @@ static ID: Identity = Identity {
 
 pub struct MyGame;
 
+/// The pause menu's commands (WM_COMMAND): Game > Resume, Options > Keyboard, Joystick.
+const RESUME: u32 = 0x9c49;
+const KEYBOARD: u32 = 0x9c44;
+const JOYSTICK: u32 = 0x9c45;
+
 impl Game for MyGame {
     fn identity(&self) -> &'static Identity {
         &ID
@@ -132,10 +138,67 @@ impl Game for MyGame {
         ];
         rows.extend(wide::options());
         rows.push(subpixel::option());
-        vec![options::Page {
-            title: "Display",
-            rows,
-        }]
+        vec![
+            options::Page {
+                title: "Display",
+                rows,
+            },
+            options::Page {
+                title: "Gamepad",
+                rows: pad::options(),
+            },
+        ]
+    }
+
+    fn palette(&self) -> win32::Palette {
+        // the main menu's: violet panels in gold frames, magenta buttons, pale gold letters
+        // with a dark shadow (the colours measured on its screen)
+        win32::Palette {
+            dim: 0x9018_0818,
+            panel: 0xf030_1c48,
+            caption: 0xff42_4184,
+            edge: 0xffbc_7f3e,
+            edge_hi: 0xffff_d063,
+            face: 0xff4c_2745,
+            face_hot: 0xffb8_407e,
+            face_down: 0xffe1_5497,
+            well: 0xff1c_0c24,
+            text: 0xffff_f3b0,
+            text_off: 0xffa8_8a6a,
+            mark: 0xffff_d063,
+            select: 0xffb8_407e,
+            focus: 0xffff_f8d0,
+            shadow: 0xc010_0410,
+        }
+    }
+
+    fn menu_bar(&self) -> win32::MenuBar {
+        // the game's pause (Escape) is its window's menu bar: Game (Resume, New Game, Exit),
+        // Options, Password; Escape, the pad's B and Start resume. Options > Keyboard and
+        // Joystick are left out: their fields are the game's own window classes (KbdSettingCtrl,
+        // JoySettingCtrl), which our dialogs do not have, so OK would save every key and button
+        // as none (the pad's buttons: F10, Gamepad)
+        win32::MenuBar::Shown {
+            back: Some(RESUME),
+            hidden: &[KEYBOARD, JOYSTICK],
+        }
+    }
+
+    fn video_playing(&self) -> bool {
+        pad::video_playing()
+    }
+
+    fn pads_as_one(&self) -> bool {
+        // one player: every pad works the game's joystick
+        true
+    }
+
+    fn pad_buttons(&self, _n: u32, buttons: u32) -> u32 {
+        pad::pad_buttons(buttons)
+    }
+
+    fn joystick_axes(&self, _n: u32, p: &win32::platform::dinput::Pad) -> [f32; 6] {
+        pad::joystick_axes(p)
     }
 
     fn glide(&self) -> Option<&'static dyn win32::GlideExt> {

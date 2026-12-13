@@ -22,7 +22,20 @@
 0x814cd0 view  the camera (= [0x470950]): place +4/+8/+0xc, target +0x10..+0x18, angles +0x28/+0x2a/+0x2c (16 bit, 4096 a turn), fade +0x2e
 0x81915c players  the players' list
 0x40a8c0 window_proc  the main window's procedure; WM_KEYDOWN/UP pass the scan code (lParam >> 16) to key_down/key_up, WM_USER (0x400) ends a pause
-0x40b940 pause_to_menu  closes Glide, shows the window's menu bar (Game, Options, Password) and waits (pause_wait) until Resume; Escape in the game
+0x40b940 pause_to_menu  closes Glide, shows the window's menu bar (Game, Options, Password) and waits (pause_wait) until Resume; Escape in the game. The menu (template 104) by WM_COMMAND: 0x9c49 Resume, 0x9c4a New Game, 0x9c41 Exit (asks), 0x9c42 Sound and Music, 0x9c44 Keyboard, 0x9c45 Joystick, 0x9c48 Performance, 0x9c4b Display (the password); after each 0x40b730 (SetMenu 0) and the game goes on
+0x40b7d0 pause_menu_bar  WM_USER: LoadMenuA(104), EnableMenuItem, SetMenu: the menu bar of the pause
+0x40b730 menu_bar_off  SetMenu(window, 0) and the window repainted
+0x43b150 play_video  plays a video (the intros); stops at any key down (the window procedure sets 0x816188)
+0x438f50 joystick_dialog_command  Joystick Setup's WM_COMMAND: OK reads its fields 0x3fe Fire, 0x400 Jump, 0x3ff Special (message 0x401: the button's bit) into joystick_table; Defaults (0x409) puts 1, 4, 8
+0x437e10 joystick_load  JoyControls (4 bytes) from the registry into joystick_table: Fire, Jump, Switch, Special
+0x437e70 joystick_save  joystick_table to JoyControls
+0x441c50 joystick_read  joyGetPosEx(0): al = buttons 1..4 (bits 0..3), Y up 0x10 / down 0x20, X left 0x40 / right 0x80 (beyond joystick_dead from the centres); the buttons also in 0x81423c
+0x441d50 joystick_init  at the start: joyGetPosEx and joyGetDevCapsA(0), the centres (0x814254 X, 0x814250 Y) and joystick_dead (half of the half range), joystick_found = 1; without a joystick it stays 0 (never looked for again)
+0x441fb0 joystick_pressed  the joystick buttons in the mask (argument: 0xf any) that went down since the last call; the main menu takes them as Enter
+0x4721a0 joystick_table  8 entries of 8 bytes like key_table: +1 the joystick's bit (buttons 1, 2, 4, 8; up 0x10, down 0x20, left 0x40, right 0x80), +4 the pad bits; buttons by default 1 Fire 0x10, 2 Switch 0x20, 3 Jump 0x40, 4 Special 0x80
+0x814238 joystick_found  1 when the game reads the joystick (byte)
+0x814240 joystick_dead  how far from the centre a direction counts
+0x816188 key_went_down  set by WM_KEYDOWN: stops a video
 0x436700 check_cd  GetDriveTypeA of the path's root must be 5 (CD-ROM), else no_cd = 1; with a file name, SearchPathA must find it
 0x436df0 cd_or_quit  no_cd set: "The Pandemonium CD must be in the CD-ROM drive", ExitProcess
 0x436e20 pump_messages  one PeekMessage/GetMessage/Dispatch round
@@ -57,7 +70,7 @@
 0x453b10 present  pumps messages, pause, grBufferSwap (0x44ce70)
 0x47037c proj_h  the projection's distance H, 20.12 fixed (0xe9555 = 233.3); the camera zooms it (0x427f70); a table of reciprocals follows
 0x4709c0 no_cd  set by check_cd
-0x472140 key_table  default keys: Enter 0x8000, F1 0x4000, NumLock, Esc, Ctrl 0x10, Space 0x40 (jump), Z 0x80, X 0x20/0x08, PgUp 0x4, A 0x1 (left), S 0x2 (right)
+0x472140 key_table  default keys: Enter 0x8000, F1 0x4000, NumLock, Esc, Ctrl 0x10 (Fire), Space 0x40 (Jump), Z 0x80 (Special), X 0x20 (Switch player)/0x08 (Down), PgUp 0x4 (Up), A 0x1 (left), S 0x2 (right); Options > Keyboard (fields KbdSettingCtrl) changes them, saved as KbdControls
 0x4725d8 fullscreen  the start dialog's choice; the window procedure positions the window when 0
 0x816170 paused  1 while the pause menu is up
 0x410300 quat_matrix  a quaternion (w, x, y, z; 0x8000 = 1) to a rotation times the parent's matrix; w = 0x8000: the parent's copied (no rotation)

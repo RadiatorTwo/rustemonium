@@ -67,7 +67,9 @@ boundaries (`data/functions.json`) and our notes by address (`data/symbols.txt`)
 - The game's start dialog "Pandemonium Direct Draw Configuration" (0x4397b0) is skipped by a
   hook (full screen chosen); the game starts with the intro videos. `--input` for the main
   menu: `4000:Escape 6000:Escape` skip the intros, then PgUp/X choose, Enter takes it. Keys in
-  the game: A/S walk, Space jump, Escape the pause menu.
+  the game: A/S walk, Space jump, Escape the pause menu (the game's menu bar, shown by us as an
+  overlay menu). The pad (`src/pad.rs`, `pad@A*300` in `--input`): A skips videos, takes menu
+  items and jumps, D-pad/stick walk, Start pauses.
 - 0x40a8c0: the main window's procedure (WM_PAINT draws with Rectangle/FillRect).
 
 ## Next steps

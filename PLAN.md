@@ -91,10 +91,40 @@ are in recomp_kit 8cdb619 (relocations of combined images, DLL seeds, 6 imports)
       a frame. Found along the way: at 480 Hz a logic frame had room for 16.7 pictures but
       `LogicClock::frame` (crates/win32 tween.rs) stopped at 16: each logic frame's start had
       7.2 ms without a picture (1.6 ms elsewhere; the speed was right, a picture was missing).
-      Now up to 64: 2.1 ms there (median), 17..21 pictures a frame. A candidate for recomp_kit
-      too (ask)
+      Now up to 64: 2.1 ms there (median), 17..21 pictures a frame (also in recomp_kit,
+      7c55ba1)
+- [x] our overlays in the game's look (2026-12-14): the dialogs, the pause menu and F10 take
+      `Game::palette` (crates/win32, default the old blue): the main menu's colours measured on
+      its screen (violet panels, gold frames, magenta buttons, pale gold letters with a dark
+      shadow). Fixed along the way: a static text longer than its control (our letters are
+      wider than MS Sans Serif's: "Of"/"Ful" for Off/Full in Volumes) grows out of it inside
+      the dialog; a message box is as wide as its title. Checked: pause menu, Volumes, the Exit
+      question, F10 (screenshots)
 - [ ] launcher in the game's look (`launcher/src/look.rs`)
-- [ ] gamepad
+- [x] gamepad (2026-12-14, `src/pad.rs`): the game reads one winmm joystick (0x441c50: X/Y
+      beyond half way, buttons 1..4 through its joystick table 0x4721a0 to Fire, Switch player,
+      Jump, Special); every pad is that joystick (`pads_as_one`, one player). The D-pad moves as
+      the stick does; the actions are bound on F10's Gamepad page (A Jump, X Fire, B Special,
+      Y Switch player; more controls can be added, e.g. LB), a bound control presses the
+      button the game's table has for the action. A pad connected after the start works (the
+      game looked once, `joystick_init`), without one no "Joystick read error" per frame.
+      Start is Escape: the pause. A skips the videos (`play_video`). Checked with the scripted
+      pad: intros skipped with A, main menu and map with A, D-pad and Y (Fargus), Skull
+      Fortress entered with A and with LB bound to Jump, walking; Start pauses and resumes
+      (Start, B, Esc, Enter on Resume), three times in a row. Not checked: a pad
+      plugged in after the start or none at all (a real pad was always connected), Fire and
+      Special in a level (the same way as Jump and Switch player)
+- [x] the pause menu (2026-12-14): the game pauses into its window's menu bar (SetMenu), which
+      our window never showed: after Escape the game waited for good. Now the framework shows a
+      menu bar as an overlay menu when the game asks (`Game::menu_bar`, `menu::new_bar`, the
+      settings menu's look, its menus as pages, `Row::command`), with keys, mouse and pad;
+      Escape, B and Start choose Resume. Sound and Music and the Exit question work
+      (dialogs over the paused game, by pad too). Options > Keyboard and Joystick are left out: their
+      fields are the game's own window classes (KbdSettingCtrl, JoySettingCtrl), which our
+      dialogs do not have (shown empty; OK would save every key and button as none). Found
+      along the way: after a menu the pad's Start was out of step (its release went to the
+      menu), so the next Start did not pause; and `--shot` wrote a stale picture of the
+      present thread over a dialog (both fixed in crates/win32)
 - [ ] release (tag `v*`)
 
 ## Open
@@ -102,10 +132,13 @@ are in recomp_kit 8cdb619 (relocations of combined images, DLL seeds, 6 imports)
 - Xan videos are drawn every other line (black lines between, as the original did): double
   the lines or interpolate them (better than the original).
 - The game's default keys (table 0x472140, no `KbdControls` in the registry): A/S left/right,
-  Space jump, Ctrl, Z, X, PgUp, Enter, F1, NumLock, Esc. No arrow keys. Decided
-  2026-12-13: keep the original keys for now (Options > Keyboard can change them).
-- The pause menu (Escape) is a Windows menu bar on the window: check that it shows and that
-  Resume and the Options dialogs work (not checked yet).
+  Space jump, Ctrl fire, Z special, X switch player, PgUp/X up/down, Enter, F1, NumLock, Esc.
+  No arrow keys. Decided 2026-12-13: keep the original keys for now. Options > Keyboard
+  cannot change them here (its fields are KbdSettingCtrl, a class of the game's: left out of
+  the pause menu): a Keyboard page in F10 (`Row::bind`, written into 0x472140 and saved as
+  KbdControls the game's way) or the game's own control classes in our dialogs.
+- The pause menu: Options > Performance and Password > Display are grayed by the game (not
+  shown); New Game from the pause not played on yet.
 - Main menu: the mouse could choose New Game / Password (the game has no mouse there).
 - Pictures between frames: turns of more than 150° in a frame still step (rare: ~0.01 a
   frame in the demo). Kinds 3 and 9 were not seen in a level yet (only Skull Fortress and the
