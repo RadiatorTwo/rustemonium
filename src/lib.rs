@@ -5,6 +5,7 @@ pub mod hooks;
 
 use recomp::smc::SmcSpec;
 use recomp::ver::Version;
+use win32::platform::options;
 use win32::{Game, Identity};
 
 /// The versions of the game's EXE this port knows; the first is the reference version: every
@@ -112,6 +113,20 @@ impl Game for MyGame {
 
     fn hooks(&self) -> Vec<(u32, recomp::rt::Hook)> {
         hooks::all()
+    }
+
+    fn options(&self) -> Vec<options::Page> {
+        // the port's settings menu (F10), also the launcher's tabs
+        vec![options::Page {
+            title: "Display",
+            rows: vec![
+                options::fullscreen(),
+                options::window_size(),
+                options::anti_aliasing(),
+                options::textures(),
+                options::frame_rate_display(),
+            ],
+        }]
     }
 
     fn on_start(&self) {
