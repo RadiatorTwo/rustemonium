@@ -38,7 +38,13 @@ are in recomp_kit 8cdb619 (relocations of combined images, DLL seeds, 6 imports)
 ## 4. Port
 
 - [ ] setup from the CD or a CD image (`required`, `video_marker`)
-- [ ] high resolution, widescreen, settings
+- [x] settings menu (F10, also the launcher's tab "Display"): fullscreen, resolution,
+      anti-aliasing, textures, frame rate display. Checked in the main menu, in a level and
+      in the game's pause; resolution and fullscreen switched while a level runs
+- [x] high resolution: Glide draws at the window's size (1920x1440 checked)
+- [ ] widescreen (GUIDE 8c)
+- [ ] more than 30 fps: the logic is fixed at 30 frames a second (`frame_wait` 0x4236d0), so
+      vsync and a frame limit do nothing; it needs pictures in between (GUIDE 8b)
 - [ ] launcher in the game's look (`launcher/src/look.rs`)
 - [ ] gamepad
 - [ ] release (tag `v*`)
@@ -67,6 +73,12 @@ are in recomp_kit 8cdb619 (relocations of combined images, DLL seeds, 6 imports)
   held. user32 now folds a repeat into the pending WM_KEYDOWN's repeat count and keeps one
   pending WM_MOUSEMOVE, as Windows does (`fold_repeat`, `push_move`). A candidate for
   recomp_kit too (ask).
+- The game's only clock is RDTSC (`now_ms` 0x4372d0, calibrated with Sleep(1000)); it
+  imports no GetTickCount, timeGetTime or QPC. The settings menu held only those clocks back,
+  so RDTSC ran on through F10 (and a savestate did not put it back). RDTSC now reads the
+  guest clock (`recomp::rt::set_rdtsc_clock`, set to `kernel32::guest_ns` in run.rs). A
+  candidate for recomp_kit too (ask).
+- Frame rates: the main menu runs at 15 fps, a level at 30 fps (`--sample`).
 
 - The CD (Redump "Pandemonium! (USA)", 31 tracks) holds only the 3Dfx build PANDY3.EXE
   (Glide 2, glide2x.dll). Its SETUP.EXE copies it as PANDY.EXE together with the files of

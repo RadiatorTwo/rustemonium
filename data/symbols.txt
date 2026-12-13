@@ -1,5 +1,9 @@
 # What is known about the game, by address of the reference version (hex): name and a short
 # description; "?" marks a guess. Only addresses, names and descriptions: nothing of the EXE.
+0x4236d0 frame_wait  wait_until(last + 33): the game's fixed 30 frames a second (catch-up without waiting while 0x4702c0 counts skipped frames below 30)
+0x4372d0 now_ms  the game's clock: RDTSC since start divided by its cycles per ms, measured once with Sleep(1000) (0x60bf54)
+0x437360 wait_until  Sleep until now_ms reaches the argument; returns now_ms
+0x45a22b ?  a loop of frames paced by wait_until(0x81512c + 33/34): 0x81512c the last frame's time, 0x815130 a frame counter
 0x40a8c0 window_proc  the main window's procedure; WM_KEYDOWN/UP pass the scan code (lParam >> 16) to key_down/key_up, WM_USER (0x400) ends a pause
 0x40b940 pause_to_menu  closes Glide, shows the window's menu bar (Game, Options, Password) and waits (pause_wait) until Resume; Escape in the game
 0x436700 check_cd  GetDriveTypeA of the path's root must be 5 (CD-ROM), else no_cd = 1; with a file name, SearchPathA must find it
