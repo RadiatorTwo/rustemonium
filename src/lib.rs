@@ -37,7 +37,10 @@ static ID: Identity = Identity {
     // that drive with GetDriveTypeA before it starts a level: "The Pandemonium CD must be in
     // the CD-ROM drive")
     registry_seed: &[
-        ("InstalledTo", r"C:\Program Files\Crystal Dynamics\Pandemonium"),
+        (
+            "InstalledTo",
+            r"C:\Program Files\Crystal Dynamics\Pandemonium",
+        ),
         ("CDPath", r"D:\"),
     ],
     // files next to the EXE without which the game cannot start: the "Full" install of
@@ -89,7 +92,11 @@ impl Game for MyGame {
         let mut seeds = vec![(img.entry, "entry".into())];
         // XANLIB.DLL's DllMain and exports (`dlls`)
         seeds.extend(win32::platform::module::seeds());
-        seeds.extend(hooks::all().into_iter().map(|(a, _)| (a, format!("hook_{a:x}"))));
+        seeds.extend(
+            hooks::all()
+                .into_iter()
+                .map(|(a, _)| (a, format!("hook_{a:x}"))),
+        );
         recomp::discover::find_functions(&mut code, &seeds)
     }
 
