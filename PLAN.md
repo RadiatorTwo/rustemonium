@@ -18,12 +18,17 @@ are in recomp_kit 8cdb619 (relocations of combined images, DLL seeds, 6 imports)
 - [x] the game opens its window: its start dialog ("Direct Draw Configuration"), then Glide
       640x480
 - [x] the intro videos play (XANLIB.DLL compiled along)
-- [ ] the main menu shows (`--shot`)
-- [ ] the menu answers to mouse and keys (`--input`)
+- [x] the main menu shows (`--shot`): after the intros (Escape skips them), New Game and
+      Password
+- [x] the menu answers to keys (`--input`): PgUp or X change the choice, Enter or Space take it.
+      The game's menu does not use the mouse (the mouse is only a pad stand-in in the game).
+      Escape anywhere opens the game's pause: Glide closes, the window shows its menu bar
+      (Game, Options, Password) until Resume.
 
 ## 3. Playing
 
-- [ ] the first level starts and plays
+- [x] the first level starts and plays: New Game, the map (A/S walk, Space enters Skull
+      Fortress), in the level walking, jumping, treasure counted (first minute only)
 - [ ] sound, music, videos
 - [ ] saving and loading
 - [ ] the whole game played through
@@ -40,12 +45,25 @@ are in recomp_kit 8cdb619 (relocations of combined images, DLL seeds, 6 imports)
 
 - Xan videos are drawn every other line (black lines between, as the original did): double
   the lines or interpolate them (better than the original).
-- `SetWindowsHookExA(3)` (WH_GETMESSAGE, 0x438180, after EnumChildWindows) is not supported:
-  find out what the game's hook does (menu keys? joystick?).
+- `SetWindowsHookExA(3)` (WH_GETMESSAGE, 0x438180) is the start dialog's tooltips: the hook
+  relays mouse messages to a tooltip window. Unsupported, the dialog has no tooltips; nothing
+  else depends on it (the dialog is to be replaced anyway, below).
+- The game's default keys (table 0x472140, no `KbdControls` in the registry): A/S left/right,
+  Space jump, Ctrl, Z, X, PgUp, Enter, F1, NumLock, Esc. No arrow keys. Better than the
+  original: arrows as well (ask the user; the game's Options > Keyboard can change them).
+- The pause menu (Escape) is a Windows menu bar on the window: check that it shows and that
+  Resume and the Options dialogs work (not checked yet).
+- Main menu: the mouse could choose New Game / Password (the game has no mouse there).
 - Startup dialog: skip it (choose Start) or show it only once; the port's own settings replace
   it.
 
 ## Learned
+
+- `registry_seed` takes value names of `registry_key` ("CDPath"), not whole paths: with paths
+  the game found no CDPath, and after the intros check_cd (0x436700) said "The Pandemonium
+  CD must be in the CD-ROM drive" and quit.
+- Music: the game asks `sysinfo cdaudio name 1` and sends its commands to the name it gets
+  ("pause cdaudio wait"); recomp_kit's MCI string interface answers it now (cdaudio.rs).
 
 - The CD (Redump "Pandemonium! (USA)", 31 tracks) holds only the 3Dfx build PANDY3.EXE
   (Glide 2, glide2x.dll). Its SETUP.EXE copies it as PANDY.EXE together with the files of

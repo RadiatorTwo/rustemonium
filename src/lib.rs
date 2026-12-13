@@ -33,12 +33,12 @@ static ID: Identity = Identity {
     computer_name: "PC",
     // the key the installer writes (SETUP.EXE) and the game reads and writes its settings in
     registry_key: r"HKEY_LOCAL_MACHINE\SOFTWARE\Crystal Dynamics\Pandemonium\1.00",
+    // value names in `registry_key`: where the game lies and its CD drive (the game checks
+    // that drive with GetDriveTypeA before it starts a level: "The Pandemonium CD must be in
+    // the CD-ROM drive")
     registry_seed: &[
-        (
-            r"HKEY_LOCAL_MACHINE\SOFTWARE\Crystal Dynamics\Pandemonium\1.00\InstalledTo",
-            r"C:\Program Files\Crystal Dynamics\Pandemonium",
-        ),
-        (r"HKEY_LOCAL_MACHINE\SOFTWARE\Crystal Dynamics\Pandemonium\1.00\CDPath", r"D:\"),
+        ("InstalledTo", r"C:\Program Files\Crystal Dynamics\Pandemonium"),
+        ("CDPath", r"D:\"),
     ],
     // files next to the EXE without which the game cannot start: the "Full" install of
     // SETUP.CNF (the levels on disk) and the videos, which the game reads from the CD (D:\ is

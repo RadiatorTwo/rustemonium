@@ -1,3 +1,18 @@
 # What is known about the game, by address of the reference version (hex): name and a short
 # description; "?" marks a guess. Only addresses, names and descriptions: nothing of the EXE.
-# 0x401000 entry_example  the program's entry
+0x40a8c0 window_proc  the main window's procedure; WM_KEYDOWN/UP pass the scan code (lParam >> 16) to key_down/key_up, WM_USER (0x400) ends a pause
+0x40b940 pause_to_menu  closes Glide, shows the window's menu bar (Game, Options, Password) and waits (pause_wait) until Resume; Escape in the game
+0x436700 check_cd  GetDriveTypeA of the path's root must be 5 (CD-ROM), else no_cd = 1; with a file name, SearchPathA must find it
+0x436df0 cd_or_quit  no_cd set: "The Pandemonium CD must be in the CD-ROM drive", ExitProcess
+0x436e20 pump_messages  one PeekMessage/GetMessage/Dispatch round
+0x436e80 fatal  printf-style message box, then the game goes on (callers quit)
+0x436f80 pause_wait  pumps messages while paused (0x816170) and the window menu is up
+0x438180 tooltips_install  start dialog: tooltip window, EnumChildWindows and a WH_GETMESSAGE hook (0x4380a0) that relays mouse messages to the tooltips (TTM_RELAYEVENT)
+0x441e50 key_pressed  scan code went down since the last call (edge)
+0x441f40 buttons  pad bits of the keys held (table 0x472140: 8-byte entries, scan code at +1, bits at +4), the joystick and the mouse (0x472134)
+0x442010 mouse_input  mouse as pad: x < 80 left (bit 1), x > 240 right (bit 2), buttons bits 0x40/0x80
+0x442180 key_down  keys[scan & 0xff] = 1 (0x629468)
+0x442190 key_up  keys[scan & 0xff] = 0
+0x4709c0 no_cd  set by check_cd
+0x472140 key_table  default keys: Enter 0x8000, F1 0x4000, NumLock, Esc, Ctrl 0x10, Space 0x40 (jump), Z 0x80, X 0x20/0x08, PgUp 0x4, A 0x1 (left), S 0x2 (right)
+0x816170 paused  1 while the pause menu is up
