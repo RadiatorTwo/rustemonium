@@ -1,0 +1,48 @@
+[package]
+name = "rustemonium"
+description = "Pandemonium! recompiled to native code"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[dependencies]
+# the framework, copied from recomp_kit into crates/ (this game's own copy, change it freely)
+recomp = { path = "crates/recomp" }
+win32 = { path = "crates/win32" }
+
+[workspace]
+resolver = "3"
+members = [".", "crates/recomp", "crates/win32", "crates/indeo", "crates/tools"]
+# the launcher is a workspace of its own (launcher/Cargo.toml)
+exclude = ["crates/gilrs-core", "crates/launcher", "launcher"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[workspace.dependencies]
+iced-x86 = { version = "1.21", default-features = false, features = ["std", "decoder", "intel", "instr_info"] }
+cranelift-codegen = "0.137"
+cranelift-frontend = "0.137"
+cranelift-jit = "0.137"
+cranelift-module = "0.137"
+cranelift-native = "0.137"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11.1"
+
+# gilrs-core with fixes for Windows Gaming Input (hotplug, Steam Input, vibration):
+# crates/gilrs-core/PATCH-NOTES.md
+[patch.crates-io]
+gilrs-core = { path = "crates/gilrs-core" }
+
+[features]
+# test-only debug commands, never in a release: cargo build --release --features cheats
+cheats = []
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
