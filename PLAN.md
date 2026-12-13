@@ -49,8 +49,8 @@ are in recomp_kit 8cdb619 (relocations of combined images, DLL seeds, 6 imports)
   relays mouse messages to a tooltip window. Unsupported, the dialog has no tooltips; nothing
   else depends on it (the dialog is to be replaced anyway, below).
 - The game's default keys (table 0x472140, no `KbdControls` in the registry): A/S left/right,
-  Space jump, Ctrl, Z, X, PgUp, Enter, F1, NumLock, Esc. No arrow keys. Better than the
-  original: arrows as well (ask the user; the game's Options > Keyboard can change them).
+  Space jump, Ctrl, Z, X, PgUp, Enter, F1, NumLock, Esc. No arrow keys. Decided
+  2026-12-13: keep the original keys for now (Options > Keyboard can change them).
 - The pause menu (Escape) is a Windows menu bar on the window: check that it shows and that
   Resume and the Options dialogs work (not checked yet).
 - Main menu: the mouse could choose New Game / Password (the game has no mouse there).
