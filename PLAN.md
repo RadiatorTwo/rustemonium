@@ -61,6 +61,12 @@ are in recomp_kit 8cdb619 (relocations of combined images, DLL seeds, 6 imports)
   CD must be in the CD-ROM drive" and quit.
 - Music: the game asks `sysinfo cdaudio name 1` and sends its commands to the name it gets
   ("pause cdaudio wait"); recomp_kit's MCI string interface answers it now (cdaudio.rs).
+- The game takes one message a frame (pump_messages 0x436e20: PeekMessage, GetMessage,
+  Translate, Dispatch). A held key's auto-repeat queued WM_KEYDOWN and WM_CHAR per repeat, more
+  than the game took: the key stayed held after the release, the longer the longer it was
+  held. user32 now folds a repeat into the pending WM_KEYDOWN's repeat count and keeps one
+  pending WM_MOUSEMOVE, as Windows does (`fold_repeat`, `push_move`). A candidate for
+  recomp_kit too (ask).
 
 - The CD (Redump "Pandemonium! (USA)", 31 tracks) holds only the 3Dfx build PANDY3.EXE
   (Glide 2, glide2x.dll). Its SETUP.EXE copies it as PANDY.EXE together with the files of
