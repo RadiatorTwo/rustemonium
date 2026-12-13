@@ -58,6 +58,27 @@ are in recomp_kit 8cdb619 (relocations of combined images, DLL seeds, 6 imports)
       steady), the camera's turn (mixed matrices, no steps), the player's walk (x per ms sd 3
       instead of a 30 Hz staircase), the game's pause and F10 between. `--no-pictures` the
       original; `--frame-log`, `--picture-log=file` measure
+- [x] the player flickered in motion and was drawn wrong between frames (2026-12-13): the
+      camera was not mixed in a quarter of the frames (`MAX_STEP` 0x2000, it moves up to
+      ~0x9000), the angles worked out again from the mixed places (0x433ac0) did not fit their
+      fractions, the mixed camera matrix's rounding was not in its translation (now only the
+      rotation 0x410410 is mixed), the players' turn (+0x4c) and their body's parts (the
+      animation) were not mixed. Checked in the demo, all pictures (`--shot-every=0`): the
+      player's place in the picture (from `--picture-log`) moved by a median 0.19 instead of
+      1.25 between pictures, the largest change of step 7.7 instead of 65.8 (`screen.py`: the
+      camera matrix times the player's place); legs and arms move between frames; on the map
+      no two pictures in a row the same
+- [x] sub-pixel geometry (`src/subpixel.rs`, F10 "Sub-pixel geometry", on by default): the
+      game projects to whole pixels of 320x240 (4 pixels at 1280x960), so polygons wobbled and
+      a picture between frames moved them by whole pixels or not at all. The Glide drawer
+      0x44bff0 gets each corner's exact place (160 + x H / z from the record's camera-space
+      place, H as the projection had it, times k in widescreen); corners nearer than H / 64
+      keep theirs. The background's tiles (0x422900) scroll by the camera's whole angles:
+      between frames they are moved by the angles' fractions (not at the screen's edges).
+      Checked in the demo, all pictures, `--subpixel=0` the original: the wall's step from
+      picture to picture changed by a median 0.15 px instead of 1.37 (`shift.py`, phase
+      correlation), the sky's by 0.40 instead of 1.96 up and down; no cracks at 1280x960,
+      16:9 too; all vertices of the depth lists placed exactly (`--frame-log`)
 - [ ] launcher in the game's look (`launcher/src/look.rs`)
 - [ ] gamepad
 - [ ] release (tag `v*`)
@@ -72,9 +93,10 @@ are in recomp_kit 8cdb619 (relocations of combined images, DLL seeds, 6 imports)
 - The pause menu (Escape) is a Windows menu bar on the window: check that it shows and that
   Resume and the Options dialogs work (not checked yet).
 - Main menu: the mouse could choose New Game / Password (the game has no mouse there).
-- Pictures between frames: only places (and kind 5's rotation) are interpolated; objects
-  of kinds 3 and 9 (place unknown) and animations (frames of a model) step at 30 Hz. The menus
-  stay at 15 fps (their own loop).
+- Pictures between frames: objects of kinds 3 and 9 (place unknown) step at 30 Hz, and so do
+  limbs turning more than 60° in a frame (`MAX_TURN_COS`). The menus stay at 15 fps (their own
+  loop). A level played by hand was not checked again (the scripted input did not get into
+  one: Space on the map went back to "Press X to switch player"); the demo is a level.
 - Sporadic logic frames of 40-70 ms (also with `--no-pictures`: the drawing of a logic frame
   took 23-77 ms): seen with 50-70% CPU load from other programs, not found in quiet runs.
 
@@ -105,6 +127,14 @@ are in recomp_kit 8cdb619 (relocations of combined images, DLL seeds, 6 imports)
   logic frame: the wait is now before the picture, without the turn. After the game's pause
   (Glide opened again) a picture took heap blocks: the heap's bookkeeping is now kept and put
   back with the picture (`heap_keep`).
+- The player flickering between frames had five causes, found one after the other by measuring
+  the player's place in the picture (GUIDE 8b point 12), not by looking: a jump threshold
+  below the camera's normal step (the camera stayed at the newest frame, the player one frame
+  late: a saw tooth of 33 units a frame); the game working the camera's angles out again in
+  the picture (0x433ac0) while the fractions came from mixing; the mixed and rounded camera
+  matrix whose translation (millions times the rounding) no longer fit; the players' own turn
+  at +0x4c (angles or a quaternion, not the objects' +0x28); and the players' children (the
+  body's parts, kind 5 with quaternions: the animation), which no list reached.
 
 - The CD (Redump "Pandemonium! (USA)", 31 tracks) holds only the 3Dfx build PANDY3.EXE
   (Glide 2, glide2x.dll). Its SETUP.EXE copies it as PANDY.EXE together with the files of

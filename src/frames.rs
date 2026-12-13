@@ -294,6 +294,21 @@ fn picture(c: &mut Cpu) {
 /// Time (ns) spent saving and putting back the game's memory around pictures (`--frame-log`).
 static KEEPING: AtomicU64 = AtomicU64::new(0);
 
+/// The camera's angles from the point it looks at (`[view + 0x2a]` turn, `[view + 0x28]`
+/// tilt, whole 1/4096 turns), after its moves in `LEVEL_PICTURE`.
+pub const LOOK_ANGLES: Us = Us(0x433ac0);
+
+/// The camera's angles: not in a picture. They are mixed between the logic frames with their
+/// fractions (`pictures::place`); worked out again from the mixed places they came out a
+/// little different from the mixed ones whose fractions the matrix gets: the picture shook by
+/// up to an angle's unit.
+pub fn look_angles(c: &mut Cpu) {
+    if in_picture() {
+        return skip(c);
+    }
+    call_original(c, LOOK_ANGLES.at());
+}
+
 /// The camera's moves: not in a picture.
 fn camera_move(c: &mut Cpu, f: Us) {
     if in_picture() {
@@ -445,6 +460,12 @@ fn log(frame: u64, pictures: u32, drawing: Duration, logic: Duration) {
             KEEPING.swap(0, Ordering::Relaxed) as f64 / 1e6 / s.0.max(1) as f64,
             ms(s.2) / 300.0,
             ms(s.3)
+        );
+        let fine = crate::subpixel::FINE.swap(0, Ordering::Relaxed);
+        let whole = crate::subpixel::WHOLE.swap(0, Ordering::Relaxed);
+        let other = crate::subpixel::OTHER.swap(0, Ordering::Relaxed);
+        eprintln!(
+            "frames {frame}: vertices of the depth lists at their exact place {fine}, whole {whole}, others {other}"
         );
         *s = (0, Duration::ZERO, Duration::ZERO, Duration::ZERO, 0);
     }

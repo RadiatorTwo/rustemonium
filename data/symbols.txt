@@ -6,11 +6,14 @@
 0x45a210 demo_loop  the demo (the main menu left alone): 682 level frames paced by wait_until(0x81512c + 33/34) (returns to 0x45a280), until a key; 0x81512c the last frame's time, 0x815130 a frame counter
 0x423730 main_loop  each pass: level_frame (returns to 0x42393e), the sound queue (0x455740), 0x45a410, frame_wait (returns to 0x4239aa)
 0x412380 level_picture  the player's handler (tables 0x8142e0 by [obj+0x7f], 0x814300 by [obj+0x7d]), the camera's moves (0x4356c0, 0x4358e0), look-at to angles (0x433ac0), camera_matrix, the object tree (0x4128b0), the players (0x40c020), 0x4125e0, level_draw, then the list [level+0x68]
-0x412000 camera_matrix  the camera's matrix 0x46ce90 (rotation, translation at 0x46ceb4) from the view's place and angles; writes 0x46ce60..0x46cfdc
+0x412000 camera_matrix  the camera's matrix 0x46ce90 (rotation by 0x410410, translation at 0x46ceb4 = -(R · place) >> 12) from the view's place and angles; writes 0x46ce60..0x46cfdc
 0x4356c0 camera_move  moves the camera (counter [view+0x48])
 0x4358e0 camera_look  moves the camera's target (counter 0x814cc4)
 0x4128b0 draw_objects  the object tree, recursive: a handler per object, its first child at +8, the next at +4; the place by kind [obj+0xc]: 0/5 at +0x10, 2/4/6 at +0x14, 7 at +0x18, 8 at +0x1c (x, y, z relative to the parent); kind 5 a quaternion at +0x28 (w, x, y, z, 0x8000 = 1)
-0x40c020 draw_players  the players' list 0x81915c (the next at +0); type 1 blinks (0x424570)
+0x40c020 draw_players  the players' list 0x81915c (the next at +0); type 1 blinks (0x424570); a player's place at +0x10 (relative to [+0x84]'s matrix [+0x24] when there is one), its turn at +0x4c: 0x10000 there means angles at +0x50/+0x54/+0x58 (16 bit, 4096 a turn; 0x40c8e0, 0x40bd40), else a quaternion w, x, y, z (0x8000 = 1); bounding sphere +0x34..+0x40; then its children (0x40fa90)
+0x40fa90 draw_player_parts  a player's children ([player+8], a tree like the level's: first child +8, next +4): the body's parts, kind 5 with a quaternion at +0x28 (the animation); writes points of the parts to the list at [player+0xa0] (0x475284)
+0x433ac0 look_angles  the camera's angles from target minus place: turn [view+0x2a] (0x4149a0), tilt [view+0x28] (0x414a30, negated, & 0xfff)
+0x410410 rotation  a 3×3 matrix (4096 = 1) from three 16-bit angles (cdecl: matrix, sine table 0x468030, angles); camera_matrix passes -[view+0x28], -[view+0x2a], 0x800 - [view+0x2c] and returns to 0x412035
 0x425200 player  the player in control ([0x5e4bec] for 0)
 0x40bcf0 nothing  ret
 0x5e4bec player_ptr  the player in control (not always 4-aligned)
@@ -44,6 +47,10 @@
 0x440000 ?  a renderer by function pointer: H back to 0xe9555 when [0x470950]+0x134 != 0x1000, projects (0x40c020) and draws the depth lists
 0x440c90 level_draw  background (0x422900 or 0x443a70), the depth lists (draw_lists), the HUD (0x44a720), present (0x453b10)
 0x449d20 draw_lists  draws the 1024 depth lists, far to near (each with 0x449d70; Glide: 0x44bff0)
+0x449d70 draw_poly  a polygon of a depth list (the chain at +0x28 first): its corners' records at +8, +0xc, +0x10, +0x14 (sx, sy as i16, then camera-space x, y, z times 32 at +4, +8, +0xc), copied to 0x8141a0..0x8141bc, then 0x44bff0 (Glide), 0x406890 or 0x444ea0
+0x44bff0 glide_poly  draws a depth list's polygon with Glide: x = 2 sx, y = 2 (sy - (240 - [[0x4701f4]+4]) / 2), whole pixels (subpixel.rs gives Glide the exact places)
+0x422900 background  the level's background: tiles [level+0x7c] (+0x18 width, +0x1a rows, +0x1c map, +0x20 tile size, +0x24 pictures) scrolled by the view's turn (x = -turn * width * tile / 4096) and tilt ([view+0x28] + 0x5dc548, y = tilt * 40 or 80 rows * tile / 2048); the sky's fill 0x443a70 below the horizon, each tile by 0x444c60 (0x43f160, Glide 0x44b800)
+0x443a70 sky_fill  fills the view below the horizon line (argument) with the level's colour ([level+0x84])
 0x449f40 hud_picture  a 2D picture at x, y (320x240): hearts, the ankh, the treasure, the letters of hud_text
 0x44a540 hud_text  text at x, y; the 4th argument 0 left-aligned, 1 centred, 2 right-aligned
 0x44a720 hud  hearts and lives (top left), treasure and its count (top right, "X2"), the level's name and "Press X ..." (centred)

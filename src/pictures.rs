@@ -14,6 +14,12 @@
 //!   parent) is where its kind (`[object + 0xc]`) keeps it (`place_offset`, as 0x4128b0 draws
 //!   it); kind 5 has a rotation at +0x28 (a quaternion w, x, y, z, 0x8000 = 1; w = 0x8000 alone:
 //!   none). The other kinds' +0x28 is something else.
+//! - The players (0x40c020 draws them): the place at +0x10, the turn at +0x4c, three angles at
+//!   +0x50 when +0x4c is 0x10000, else a quaternion there. Their children (`[player + 8]`, a
+//!   tree drawn by 0x40fa90 like the level's) are the body's parts: their quaternions are the
+//!   animation.
+//! - Jumps (`MAX_STEP`, `MAX_TURN`) are not mixed. A camera left where the newest frame put it
+//!   while the player was drawn between frames made the player jump ahead and slide back.
 
 use recomp::ver::Us;
 use std::collections::HashMap;
@@ -36,8 +42,11 @@ const PLAYER: Us = Us(0x5e4bec);
 const MOST: usize = 4096;
 
 /// The most an object or the camera moves in a logic frame to be interpolated (a step of each
-/// axis): more is a jump (put back to a start, the camera cut).
-const MAX_STEP: i64 = 0x2000;
+/// axis): more is a jump (put back to a start, the camera cut). The camera following a running
+/// player moves up to ~0x7000 a frame and the point it looks at ~0x9000 (the demo); jumps were
+/// 0x30000 and more. (At 0x2000 a quarter of the frames left the camera where the newest frame
+/// put it while the player was drawn between frames: the player jumped ahead and slid back.)
+const MAX_STEP: i64 = 0x20000;
 
 /// The most a rotation turns in a frame to be interpolated (cos of half the turn: 60°).
 const MAX_TURN_COS: f64 = 0.866;
@@ -54,14 +63,30 @@ struct Pose {
     /// where the place is in the object (by its kind)
     at_offset: u32,
     at: [i32; 3],
-    /// (objects of `KIND_QUATERNION`)
-    rot: Option<[i32; 4]>,
+    rot: Rot,
 }
+
+/// How an object is turned.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Rot {
+    /// not known (or not turned)
+    None,
+    /// a quaternion (w, x, y, z; 0x8000 = 1) at an offset: objects of `KIND_QUATERNION` at
+    /// +0x28, players at +0x4c
+    Quat(u32, [i32; 4]),
+    /// a player's three angles (+0x50, +0x54, +0x58; 4096 a turn, 16 bits used) when its +0x4c
+    /// is `PLAYER_ANGLES`
+    Angles([i32; 3]),
+}
+
+/// A player's +0x4c when it is turned by angles, not by a quaternion (0x40c020).
+const PLAYER_ANGLES: i32 = 0x10000;
 
 #[derive(Default)]
 struct Noted {
     camera: Option<Hist<Camera>>,
-    objects: HashMap<u32, Hist<Pose>>,
+    /// by address: a player (`read_pose`), where it was
+    objects: HashMap<u32, (bool, Hist<Pose>)>,
 }
 
 static NOTED: Mutex<Option<Noted>> = Mutex::new(None);
@@ -103,58 +128,83 @@ fn place_offset(kind: u8) -> Option<u32> {
     }
 }
 
-fn read_pose(o: u32) -> Option<Pose> {
+/// An object's place and turn; `player`: one of the players' list (0x40c020 draws them: the
+/// place at +0x10, the turn at +0x4c), else of the level's tree (0x4128b0: by its kind).
+fn read_pose(o: u32, player: bool) -> Option<Pose> {
     let m = mem();
+    let d = |a: u32| m.rd32(o + a) as i32;
     let kind = m.rd8(o + 0xc);
-    let at = place_offset(kind)?;
+    let at = if player { 0x10 } else { place_offset(kind)? };
+    let rot = if player {
+        if d(0x4c) == PLAYER_ANGLES {
+            Rot::Angles(std::array::from_fn(|k| d(0x50 + 4 * k as u32)))
+        } else {
+            Rot::Quat(0x4c, std::array::from_fn(|k| d(0x4c + 4 * k as u32)))
+        }
+    } else if kind == KIND_QUATERNION {
+        Rot::Quat(0x28, std::array::from_fn(|k| d(0x28 + 4 * k as u32)))
+    } else {
+        Rot::None
+    };
     Some(Pose {
         at_offset: at,
-        at: std::array::from_fn(|k| m.rd32(o + at + 4 * k as u32) as i32),
-        rot: (kind == KIND_QUATERNION)
-            .then(|| std::array::from_fn(|k| m.rd32(o + 0x28 + 4 * k as u32) as i32)),
+        at: std::array::from_fn(|k| d(at + 4 * k as u32)),
+        rot,
     })
 }
 
 fn write_pose(o: u32, p: &Pose) {
     let m = mem();
-    for k in 0..3u32 {
-        m.wr32(o + p.at_offset + 4 * k, p.at[k as usize] as u32);
-    }
-    if let Some(rot) = p.rot {
-        for k in 0..4u32 {
-            m.wr32(o + 0x28 + 4 * k, rot[k as usize] as u32);
+    let put = |a: u32, v: &[i32]| {
+        for (k, &v) in v.iter().enumerate() {
+            m.wr32(o + a + 4 * k as u32, v as u32);
         }
+    };
+    put(p.at_offset, &p.at);
+    match p.rot {
+        Rot::None => {}
+        Rot::Quat(at, q) => put(at, &q),
+        Rot::Angles(a) => put(0x50, &a),
     }
 }
 
-/// The objects there are now: the level's tree and the players.
-fn objects() -> Vec<u32> {
+/// The objects there are now: the level's tree and the players (true).
+fn objects() -> Vec<(u32, bool)> {
     let m = mem();
     // (objects need not be aligned: the player at 0x1b87861)
     let ok = |a: u32| a >= 0x10000;
     let mut out = Vec::new();
     let mut seen = std::collections::HashSet::new();
-    let level = m.rd32(LEVEL.at());
+    // each entry of the stack: the first of a list of siblings
     let mut stack = Vec::new();
+    let level = m.rd32(LEVEL.at());
     if ok(level) {
         stack.push(m.rd32(level + 8));
     }
-    // each entry: the first of a list of siblings
-    while let Some(mut o) = stack.pop() {
-        while ok(o) && out.len() < MOST && seen.insert(o) {
-            out.push(o);
-            stack.push(m.rd32(o + 8));
-            o = m.rd32(o + 4);
-        }
-    }
+    // the players, and their parts (0x40fa90 draws a player's children like the level's tree:
+    // the body's parts, turned by their quaternions, are its animation)
+    let mut players = Vec::new();
     let mut o = m.rd32(PLAYERS.at());
-    while ok(o) && out.len() < MOST && seen.insert(o) {
-        out.push(o);
+    while ok(o) && players.len() < MOST && !players.contains(&o) {
+        players.push(o);
         o = m.rd32(o);
     }
     let p = m.rd32(PLAYER.at());
-    if ok(p) && seen.insert(p) {
-        out.push(p);
+    if ok(p) && !players.contains(&p) {
+        players.push(p);
+    }
+    for &p in &players {
+        if out.len() < MOST && seen.insert(p) {
+            out.push((p, true));
+            stack.push(m.rd32(p + 8));
+        }
+    }
+    while let Some(mut o) = stack.pop() {
+        while ok(o) && out.len() < MOST && seen.insert(o) {
+            out.push((o, false));
+            stack.push(m.rd32(o + 8));
+            o = m.rd32(o + 4);
+        }
     }
     out
 }
@@ -164,9 +214,16 @@ pub fn noted(frame: u64) {
     let mut n = NOTED.lock().unwrap();
     let old = n.take().unwrap_or_default();
     let all = objects();
-    let objects = all
+    let objects: HashMap<u32, (bool, Hist<Pose>)> = all
         .into_iter()
-        .filter_map(|o| Some((o, Hist::note(old.objects.get(&o), frame, read_pose(o)?))))
+        .filter_map(|(o, player)| {
+            // (the same address now another kind of object: nothing to mix with)
+            let before = old.objects.get(&o).filter(|h| h.0 == player).map(|h| &h.1);
+            Some((
+                o,
+                (player, Hist::note(before, frame, read_pose(o, player)?)),
+            ))
+        })
         .collect();
     *n = Some(Noted {
         camera: Some(Hist::note(old.camera.as_ref(), frame, read_camera())),
@@ -216,6 +273,16 @@ fn mix_camera(a: &Camera, b: &Camera, alpha: u32) -> Option<(Camera, [f64; 3])> 
 /// The fractions of the camera's angles in the picture being drawn (`camera_matrix`).
 static FRACTIONS: Mutex<[f64; 3]> = Mutex::new([0.0; 3]);
 
+/// The fractions of the camera's angles (`[view + 0x28]`, `+0x2a`, `+0x2c`) in the picture
+/// being drawn: 0 outside the pictures between frames.
+pub fn fractions() -> [f64; 3] {
+    if crate::frames::in_picture() {
+        *FRACTIONS.lock().unwrap()
+    } else {
+        [0.0; 3]
+    }
+}
+
 /// A quaternion (w, x, y, z; 0x8000 = 1) the short way; `w = 0x8000` with the rest 0 is none.
 fn mix_rotation(a: &[i32; 4], b: &[i32; 4], alpha: u32) -> Option<[i32; 4]> {
     if a == b {
@@ -241,15 +308,36 @@ fn mix_rotation(a: &[i32; 4], b: &[i32; 4], alpha: u32) -> Option<[i32; 4]> {
     Some(q.map(|v| (v / n * 32768.0).round() as i32))
 }
 
+/// The most a player's angle turns in a frame to be interpolated (60°, as `MAX_TURN_COS`).
+const MAX_TURN: i32 = 4096 / 6;
+
+/// An angle of 4096 a turn (16 bits used) the short way; kept in 0..4096 if both were.
+fn mix_turn(a: i32, b: i32, alpha: u32) -> Option<i32> {
+    let d = ((b - a + 2048) & 4095) - 2048;
+    if d.abs() > MAX_TURN {
+        return None;
+    }
+    let v = a + (d as f64 * alpha as f64 / 256.0).round() as i32;
+    let both = (0..4096).contains(&a) && (0..4096).contains(&b);
+    Some(if both { v & 4095 } else { v })
+}
+
 fn mix_pose(a: &Pose, b: &Pose, alpha: u32) -> Option<Pose> {
     // (another kind of object now at the same address)
     if a.at_offset != b.at_offset || !near(&a.at, &b.at) {
         return None;
     }
-    // no rotation in either (w = 0x8000 marks none): only the place
+    // a turn too fast to mix (or none known): the newest, the place still mixed
     let rot = match (a.rot, b.rot) {
-        (Some(ra), Some(rb)) if ra[0] != 0x8000 && rb[0] != 0x8000 => {
-            Some(mix_rotation(&ra, &rb, alpha)?)
+        // (w = 0x8000 alone marks no rotation: other values may be left in the rest)
+        (Rot::Quat(oa, ra), Rot::Quat(ob, rb))
+            if oa == ob && ra[0] != 0x8000 && rb[0] != 0x8000 =>
+        {
+            Rot::Quat(ob, mix_rotation(&ra, &rb, alpha).unwrap_or(rb))
+        }
+        (Rot::Angles(ra), Rot::Angles(rb)) => {
+            let m: Option<Vec<i32>> = (0..3).map(|k| mix_turn(ra[k], rb[k], alpha)).collect();
+            Rot::Angles(m.map_or(rb, |m| [m[0], m[1], m[2]]))
         }
         _ => b.rot,
     };
@@ -280,11 +368,11 @@ pub fn place(alpha: Option<u32>) {
         write_camera(&c);
         *FRACTIONS.lock().unwrap() = fractions;
     }
-    for (&o, h) in &n.objects {
+    for (&o, (player, h)) in &n.objects {
         let Some(prev) = h.prev else {
             continue;
         };
-        if read_pose(o) != Some(h.cur) {
+        if read_pose(o, *player) != Some(h.cur) {
             continue;
         }
         if let Some(p) = mix_pose(&prev, &h.cur, alpha) {
@@ -301,17 +389,30 @@ pub fn place(alpha: Option<u32>) {
 pub static NOTED_N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 pub static MIXED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-/// For a picture log: the camera's place and the first player's, as the picture draws them.
+/// For a picture log: the camera's place, the player's in control, the camera's whole angles and
+/// their fractions, as the picture draws them.
 pub fn sample() -> String {
     let c = read_camera();
     let o = mem().rd32(PLAYER.at());
     let p = (o >= 0x10000)
-        .then(|| read_pose(o))
+        .then(|| read_pose(o, true))
         .flatten()
         .map_or([0; 3], |p| p.at);
+    let f = *FRACTIONS.lock().unwrap();
     format!(
-        "{} {} {} {} {} {}",
-        c.at[0], c.at[1], c.at[2], p[0], p[1], p[2]
+        "{} {} {} {} {} {} {} {} {} {:.3} {:.3} {:.3}",
+        c.at[0],
+        c.at[1],
+        c.at[2],
+        p[0],
+        p[1],
+        p[2],
+        c.angles[0],
+        c.angles[1],
+        c.angles[2],
+        f[0],
+        f[1],
+        f[2]
     )
 }
 
@@ -319,74 +420,76 @@ pub fn sample() -> String {
 /// from `VIEW`, in each picture.
 pub const CAMERA_MATRIX: Us = Us(0x412000);
 
-/// The camera matrix the last picture was drawn with (rotation's first row, translation).
-static DRAWN: Mutex<[i32; 6]> = Mutex::new([0; 6]);
+/// The camera matrix the last picture was drawn with (rotation by rows, translation).
+static DRAWN: Mutex<[i32; 12]> = Mutex::new([0; 12]);
 
-/// What `CAMERA_MATRIX` writes: the matrix, its transpose and copies, the view's planes in
-/// camera space; all linear in the rotation's elements.
-const CAMERA_OUT: (Us, Us) = (Us(0x46ce60), Us(0x46cfdc));
+/// A rotation matrix from three angles (cdecl: the matrix (3×3, 4096 = 1), a sine table, then
+/// the angles as `CAMERA_MATRIX` passes them: `-[view + 0x28]`, `-[view + 0x2a]`,
+/// `0x800 - [view + 0x2c]`, 16 bits each).
+pub const ROTATION: Us = Us(0x410410);
+/// Where `CAMERA_MATRIX` goes on after `ROTATION`: the translation (`-(R · place) >> 12`), the
+/// transpose and copies and the view's planes, all from the rotation.
+const ROTATION_RETURN: Us = Us(0x412035);
 
-/// The camera's matrix; in a picture with fractions of angles (`FRACTIONS`), from the game's
-/// matrices at the whole angles below and one above each, mixed by the fractions. The game
-/// keeps its angles whole (1/4096 of a turn): a camera turning slowly turned by a whole unit
-/// every few pictures and stood in between (GUIDE 8b, point 7). One unit is a small angle
-/// (0.09°): mixing the matrices linearly is as good as building one for the angle.
+/// The camera's matrix (for the picture log what it drew).
 pub fn camera_matrix(c: &mut recomp::rt::Cpu) {
-    // our own calls of it below come here too: the game's
-    static MIXING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    use std::sync::atomic::Ordering::Relaxed;
-    if MIXING.load(Relaxed) {
-        return recomp::rt::call_original(c, CAMERA_MATRIX.at());
-    }
-    let f = *FRACTIONS.lock().unwrap();
-    if !crate::frames::in_picture() || f.iter().all(|&x| x == 0.0) {
-        recomp::rt::call_original(c, CAMERA_MATRIX.at());
-    } else {
-        MIXING.store(true, Relaxed);
-        let m = mem();
-        let (lo, hi) = (CAMERA_OUT.0.at(), CAMERA_OUT.1.at());
-        let read = || -> Vec<i32> { (lo..hi).step_by(4).map(|a| m.rd32(a) as i32).collect() };
-        win32::platform::guest_call(c, CAMERA_MATRIX.at(), &[]);
-        let base = read();
-        let mut sum: Vec<f64> = base.iter().map(|&v| v as f64).collect();
-        for (k, &fk) in f.iter().enumerate() {
-            if fk == 0.0 {
-                continue;
-            }
-            let a = VIEW.at() + 0x28 + 2 * k as u32;
-            let whole = m.rd16(a);
-            m.wr16(a, whole.wrapping_add(1));
-            win32::platform::guest_call(c, CAMERA_MATRIX.at(), &[]);
-            m.wr16(a, whole);
-            for (s, (&b, v)) in sum.iter_mut().zip(base.iter().zip(read())) {
-                *s += fk * (v as f64 - b as f64);
-            }
-        }
-        MIXING.store(false, Relaxed);
-        for (k, s) in sum.iter().enumerate() {
-            m.wr32(lo + 4 * k as u32, s.round() as i32 as u32);
-        }
-        // cdecl, no arguments: the return address
-        c.r[recomp::rt::ESP] += 4;
-    }
+    recomp::rt::call_original(c, CAMERA_MATRIX.at());
     let m = mem();
     let r = CAMERA_TRANSLATION.at() - 0x24;
-    let t = CAMERA_TRANSLATION.at();
-    *DRAWN.lock().unwrap() = [
-        m.rd32(r) as i32,
-        m.rd32(r + 4) as i32,
-        m.rd32(r + 8) as i32,
-        m.rd32(t) as i32,
-        m.rd32(t + 4) as i32,
-        m.rd32(t + 8) as i32,
-    ];
+    *DRAWN.lock().unwrap() = std::array::from_fn(|k| m.rd32(r + 4 * k as u32) as i32);
 }
 
-/// For a picture log, after drawing: what the renderer used, the camera matrix (its first row
-/// and its translation) as 0x412000 built it.
+/// The camera's rotation; in a picture with fractions of angles (`FRACTIONS`), from the game's
+/// rotations at the whole angles and one further each, mixed by the fractions. The game keeps
+/// its angles whole (1/4096 of a turn): a camera turning slowly turned by a whole unit every few
+/// pictures and stood in between (GUIDE 8b, point 7). One unit is a small angle (0.09°): mixing
+/// linearly is as good as building the rotation for the angle. Only the rotation is mixed: the
+/// game works the translation out of the rounded rotation (`ROTATION_RETURN`), so the two fit.
+/// (Mixing all of `CAMERA_MATRIX`'s output, the rounding of the rotation times the camera's
+/// place, millions, was not in the translation: the picture shook with the fractions, the
+/// player by up to 0.5% of its distance.)
+pub fn rotation(c: &mut recomp::rt::Cpu) {
+    let m = mem();
+    let sp = c.r[recomp::rt::ESP];
+    let f = *FRACTIONS.lock().unwrap();
+    if m.rd32(sp) != ROTATION_RETURN.at()
+        || !crate::frames::in_picture()
+        || f.iter().all(|&x| x == 0.0)
+    {
+        return recomp::rt::call_original(c, ROTATION.at());
+    }
+    let args: [u32; 5] = std::array::from_fn(|k| m.rd32(sp + 4 + 4 * k as u32));
+    let out = args[0];
+    let read = || -> [i32; 9] { std::array::from_fn(|k| m.rd32(out + 4 * k as u32) as i32) };
+    // (the calls come back here, from another return address: the game's)
+    win32::platform::guest_call(c, ROTATION.at(), &args);
+    let base = read();
+    let mut sum = base.map(|v| v as f64);
+    for (k, &fk) in f.iter().enumerate() {
+        if fk == 0.0 {
+            continue;
+        }
+        // every angle goes in negated: one unit further is one less (in the low 16 bits)
+        let mut a = args;
+        let v = a[2 + k];
+        a[2 + k] = (v & 0xffff_0000) | (v as u16).wrapping_sub(1) as u32;
+        win32::platform::guest_call(c, ROTATION.at(), &a);
+        for (s, (&b, v)) in sum.iter_mut().zip(base.iter().zip(read())) {
+            *s += fk * (v - b) as f64;
+        }
+    }
+    for (k, s) in sum.iter().enumerate() {
+        m.wr32(out + 4 * k as u32, s.round() as i32 as u32);
+    }
+    // cdecl: only the return address
+    c.r[recomp::rt::ESP] += 4;
+}
+
+/// For a picture log, after drawing: what the renderer used, the camera matrix (its rows and
+/// its translation) as 0x412000 built it.
 pub fn sample_drawn() -> String {
     let d = *DRAWN.lock().unwrap();
-    format!("{} {} {} {} {} {}", d[0], d[1], d[2], d[3], d[4], d[5])
+    d.map(|v| v.to_string()).join(" ")
 }
 
 #[cfg(test)]
@@ -401,6 +504,16 @@ mod tests {
         // between whole angles
         assert_eq!(mix_angle(10, 11, 64), (10, 0.25));
         assert_eq!(mix_angle(10, 9, 64), (9, 0.75));
+    }
+
+    #[test]
+    fn player_angles_short_way() {
+        assert_eq!(mix_turn(100, 300, 128), Some(200));
+        // over 0: kept in 0..4096
+        assert_eq!(mix_turn(4000, 100, 128), Some(2)); // 4000 + 98, wrapped
+        assert_eq!(mix_turn(100, 4000, 192), Some(4049)); // 100 - 147, wrapped
+        // a turn of more than 60° in a frame: not mixed
+        assert_eq!(mix_turn(0, 2048, 128), None);
     }
 
     #[test]

@@ -128,15 +128,25 @@ fn scaled(h: u32, k: f32) -> u32 {
     (h as i32 as f64 * k as f64).round() as i32 as u32
 }
 
+/// The H the last projection ran with (times k): the vertices' exact places (`subpixel.rs`).
+static PROJECTED_H: AtomicU32 = AtomicU32::new(0);
+
+pub fn projected_h() -> i32 {
+    PROJECTED_H.load(Ordering::Relaxed) as i32
+}
+
 /// A projection: H times k while it runs.
 fn project(c: &mut Cpu, f: Us) {
     let k = k();
-    if k == 1.0 {
-        return call_original(c, f.at());
-    }
     let m = mem();
     let h = m.rd32(PROJ_H.at());
-    m.wr32(PROJ_H.at(), scaled(h, k));
+    if k == 1.0 {
+        PROJECTED_H.store(h, Ordering::Relaxed);
+        return call_original(c, f.at());
+    }
+    let wide = scaled(h, k);
+    PROJECTED_H.store(wide, Ordering::Relaxed);
+    m.wr32(PROJ_H.at(), wide);
     call_original(c, f.at());
     m.wr32(PROJ_H.at(), h);
 }

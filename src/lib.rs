@@ -4,6 +4,7 @@
 pub mod frames;
 pub mod hooks;
 pub mod pictures;
+pub mod subpixel;
 pub mod wide;
 
 use recomp::smc::SmcSpec;
@@ -130,6 +131,7 @@ impl Game for MyGame {
             options::frame_rate_display(),
         ];
         rows.extend(wide::options());
+        rows.push(subpixel::option());
         vec![options::Page {
             title: "Display",
             rows,
@@ -153,7 +155,8 @@ impl Game for MyGame {
     }
 }
 
-/// What the game adds to the Glide renderer: widescreen, the pictures' pace.
+/// What the game adds to the Glide renderer: widescreen, the pictures' pace, the vertices'
+/// exact places.
 struct Glide;
 
 static GLIDE: Glide = Glide;
@@ -165,6 +168,10 @@ impl win32::GlideExt for Glide {
 
     fn before_shown(&self) {
         frames::before_shown();
+    }
+
+    fn vertex(&self, x: f32, y: f32, _oow: f32) -> Option<(f32, f32)> {
+        subpixel::vertex(x, y)
     }
 }
 
