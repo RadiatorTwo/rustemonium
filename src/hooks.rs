@@ -15,10 +15,21 @@ use recomp::ver::Us;
 
 /// Every hook: (address in the version that runs, function).
 pub fn all() -> Vec<(u32, Hook)> {
-    use crate::wide;
+    use crate::{frames, wide};
     let p = wide::PROJECTIONS;
     let table: &[(Us, Hook)] = &[
         (START_DIALOG, start_dialog),
+        (frames::FRAME_WAIT, frames::frame_wait),
+        (frames::WAIT_UNTIL, frames::wait_until),
+        (frames::LEVEL_PICTURE, frames::level_picture),
+        (frames::CAMERA_MOVES[0], frames::camera_place),
+        (frames::CAMERA_MOVES[1], frames::camera_look),
+        (frames::PUMP_MESSAGES, frames::pump_messages),
+        (frames::PAUSE_WAIT, frames::pause_wait),
+        (
+            crate::pictures::CAMERA_MATRIX,
+            crate::pictures::camera_matrix,
+        ),
         (p[0], wide::project0),
         (p[1], wide::project1),
         (p[2], wide::project2),

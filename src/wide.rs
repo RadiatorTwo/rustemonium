@@ -177,7 +177,7 @@ pub fn world(c: &mut Cpu) {
         guest_call(c, MAKE_FRUSTUM.at(), &[h]);
         c.r = regs;
     }
-    call_original(c, WORLD.at());
+    crate::frames::level_frame(c);
 }
 
 /// The frame being drawn is wide.

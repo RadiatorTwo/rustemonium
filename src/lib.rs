@@ -1,7 +1,9 @@
 //! Pandemonium! recompiled to native code with recomp_kit: who the game is and where it goes beyond
 //! plain Windows. The program (main.rs) runs it; the launcher (launcher/) shows its settings.
 
+pub mod frames;
 pub mod hooks;
+pub mod pictures;
 pub mod wide;
 
 use recomp::smc::SmcSpec;
@@ -123,6 +125,8 @@ impl Game for MyGame {
             options::window_size(),
             options::anti_aliasing(),
             options::textures(),
+            options::vsync(),
+            options::max_fps(),
             options::frame_rate_display(),
         ];
         rows.extend(wide::options());
@@ -149,7 +153,7 @@ impl Game for MyGame {
     }
 }
 
-/// What the game adds to the Glide renderer: widescreen.
+/// What the game adds to the Glide renderer: widescreen, the pictures' pace.
 struct Glide;
 
 static GLIDE: Glide = Glide;
@@ -157,6 +161,10 @@ static GLIDE: Glide = Glide;
 impl win32::GlideExt for Glide {
     fn aspect(&self, window: Option<f32>) -> f32 {
         wide::aspect(window)
+    }
+
+    fn before_shown(&self) {
+        frames::before_shown();
     }
 }
 

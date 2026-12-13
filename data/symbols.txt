@@ -3,7 +3,21 @@
 0x4236d0 frame_wait  wait_until(last + 33): the game's fixed 30 frames a second (catch-up without waiting while 0x4702c0 counts skipped frames below 30)
 0x4372d0 now_ms  the game's clock: RDTSC since start divided by its cycles per ms, measured once with Sleep(1000) (0x60bf54)
 0x437360 wait_until  Sleep until now_ms reaches the argument; returns now_ms
-0x45a22b ?  a loop of frames paced by wait_until(0x81512c + 33/34): 0x81512c the last frame's time, 0x815130 a frame counter
+0x45a210 demo_loop  the demo (the main menu left alone): 682 level frames paced by wait_until(0x81512c + 33/34) (returns to 0x45a280), until a key; 0x81512c the last frame's time, 0x815130 a frame counter
+0x423730 main_loop  each pass: level_frame (returns to 0x42393e), the sound queue (0x455740), 0x45a410, frame_wait (returns to 0x4239aa)
+0x412380 level_picture  the player's handler (tables 0x8142e0 by [obj+0x7f], 0x814300 by [obj+0x7d]), the camera's moves (0x4356c0, 0x4358e0), look-at to angles (0x433ac0), camera_matrix, the object tree (0x4128b0), the players (0x40c020), 0x4125e0, level_draw, then the list [level+0x68]
+0x412000 camera_matrix  the camera's matrix 0x46ce90 (rotation, translation at 0x46ceb4) from the view's place and angles; writes 0x46ce60..0x46cfdc
+0x4356c0 camera_move  moves the camera (counter [view+0x48])
+0x4358e0 camera_look  moves the camera's target (counter 0x814cc4)
+0x4128b0 draw_objects  the object tree, recursive: a handler per object, its first child at +8, the next at +4; the place by kind [obj+0xc]: 0/5 at +0x10, 2/4/6 at +0x14, 7 at +0x18, 8 at +0x1c (x, y, z relative to the parent); kind 5 a quaternion at +0x28 (w, x, y, z, 0x8000 = 1)
+0x40c020 draw_players  the players' list 0x81915c (the next at +0); type 1 blinks (0x424570)
+0x425200 player  the player in control ([0x5e4bec] for 0)
+0x40bcf0 nothing  ret
+0x5e4bec player_ptr  the player in control (not always 4-aligned)
+0x8142e0 player_handlers  8 handlers by [obj+0x7f], then 0x814300: 32 by [obj+0x7d]
+0x814264 level  the level running ([level+8] the object tree)
+0x814cd0 view  the camera (= [0x470950]): place +4/+8/+0xc, target +0x10..+0x18, angles +0x28/+0x2a/+0x2c (16 bit, 4096 a turn), fade +0x2e
+0x81915c players  the players' list
 0x40a8c0 window_proc  the main window's procedure; WM_KEYDOWN/UP pass the scan code (lParam >> 16) to key_down/key_up, WM_USER (0x400) ends a pause
 0x40b940 pause_to_menu  closes Glide, shows the window's menu bar (Game, Options, Password) and waits (pause_wait) until Resume; Escape in the game
 0x436700 check_cd  GetDriveTypeA of the path's root must be 5 (CD-ROM), else no_cd = 1; with a file name, SearchPathA must find it

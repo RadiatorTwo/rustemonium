@@ -49,8 +49,15 @@ are in recomp_kit 8cdb619 (relocations of combined images, DLL seeds, 6 imports)
       sides filled, treasure at the edges shown), the main menu stays 4:3, switched off in
       F10 while the map runs, a 4:3 window unchanged, HUD at 100/150/200%. Not checked:
       resuming from the game's pause (see Open), the levels after Skull Fortress
-- [ ] more than 30 fps: the logic is fixed at 30 frames a second (`frame_wait` 0x4236d0), so
-      vsync and a frame limit do nothing; it needs pictures in between (GUIDE 8b)
+- [x] more than 30 fps (GUIDE 8b, `src/frames.rs`, `src/pictures.rs`): the logic stays at 30
+      frames a second; between them pictures of the level (`level_picture` 0x412380 again, with
+      the player's handlers and the camera's moves off, its changes put back: the game's data
+      and the heap, also the heap's bookkeeping), camera and objects one frame late in between.
+      VSync and Max FPS in the settings menu. Checked: a level, the map and the demo at 480 Hz
+      (13-15 pictures a logic frame, a picture ~2.3 ms), VSync off with 144 fps (6.94 ms each,
+      steady), the camera's turn (mixed matrices, no steps), the player's walk (x per ms sd 3
+      instead of a 30 Hz staircase), the game's pause and F10 between. `--no-pictures` the
+      original; `--frame-log`, `--picture-log=file` measure
 - [ ] launcher in the game's look (`launcher/src/look.rs`)
 - [ ] gamepad
 - [ ] release (tag `v*`)
@@ -65,6 +72,11 @@ are in recomp_kit 8cdb619 (relocations of combined images, DLL seeds, 6 imports)
 - The pause menu (Escape) is a Windows menu bar on the window: check that it shows and that
   Resume and the Options dialogs work (not checked yet).
 - Main menu: the mouse could choose New Game / Password (the game has no mouse there).
+- Pictures between frames: only places (and kind 5's rotation) are interpolated; objects
+  of kinds 3 and 9 (place unknown) and animations (frames of a model) step at 30 Hz. The menus
+  stay at 15 fps (their own loop).
+- Sporadic logic frames of 40-70 ms (also with `--no-pictures`: the drawing of a logic frame
+  took 23-77 ms): seen with 50-70% CPU load from other programs, not found in quiet runs.
 
 ## Learned
 
@@ -85,6 +97,14 @@ are in recomp_kit 8cdb619 (relocations of combined images, DLL seeds, 6 imports)
   guest clock (`recomp::rt::set_rdtsc_clock`, set to `kernel32::guest_ns` in run.rs). A
   candidate for recomp_kit too (ask).
 - Frame rates: the main menu runs at 15 fps, a level at 30 fps (`--sample`).
+- Pictures between frames: an object's +0x28 is a quaternion only for kind 5 (the player's is
+  something else), and its place is at +0x10..+0x1c by kind (0x4128b0). The player lies at an
+  unaligned address. Whole camera angles (4096 a turn) made the picture shake while turning:
+  the camera's matrix is mixed from the matrices at the whole angles around. A picture held
+  the turn while it waited for its time, so the game's other threads ran late into the next
+  logic frame: the wait is now before the picture, without the turn. After the game's pause
+  (Glide opened again) a picture took heap blocks: the heap's bookkeeping is now kept and put
+  back with the picture (`heap_keep`).
 
 - The CD (Redump "Pandemonium! (USA)", 31 tracks) holds only the 3Dfx build PANDY3.EXE
   (Glide 2, glide2x.dll). Its SETUP.EXE copies it as PANDY.EXE together with the files of
