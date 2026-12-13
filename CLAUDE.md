@@ -60,8 +60,10 @@ boundaries (`data/functions.json`) and our notes by address (`data/symbols.txt`)
 - Install: SETUP.CNF [Full3]; RESOURCE.CNF = FULL3.CNF (made in `on_start`); levels in
   LEVEL*.PKG, JESTERS.PKG. Registry key HKLM\SOFTWARE\Crystal Dynamics\Pandemonium\1.00
   (InstalledTo, CDPath = D:\).
-- At start the game shows its own dialog "Pandemonium Direct Draw Configuration" (Start! at
-  460,173 in 640x480 game pixels for `--input`).
+- The game's start dialog "Pandemonium Direct Draw Configuration" (0x4397b0) is skipped by a
+  hook (full screen chosen); the game starts with the intro videos. `--input` for the main
+  menu: `4000:Escape 6000:Escape` skip the intros, then PgUp/X choose, Enter takes it. Keys in
+  the game: A/S walk, Space jump, Escape the pause menu.
 - 0x40a8c0: the main window's procedure (WM_PAINT draws with Rectangle/FillRect).
 
 ## Next steps

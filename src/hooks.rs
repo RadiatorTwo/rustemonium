@@ -15,10 +15,23 @@ use recomp::ver::Us;
 
 /// Every hook: (address in the version that runs, function).
 pub fn all() -> Vec<(u32, Hook)> {
-    let table: &[(Us, Hook)] = &[
-        // (FRAME_WAIT, frame_wait),
-    ];
+    let table: &[(Us, Hook)] = &[(START_DIALOG, start_dialog)];
     table.iter().map(|&(a, h)| (a.at(), h)).collect()
+}
+
+/// The start dialog "Pandemonium Direct Draw Configuration" (template 0x3f8): windowed or full
+/// screen, saved as UseFullscreen. With Glide the game always draws into our window, so the
+/// choice changes nothing: the dialog is left out.
+const START_DIALOG: Us = Us(0x4397b0);
+/// The dialog's choice (1: full screen), read by the window procedure.
+const FULLSCREEN: Us = Us(0x4725d8);
+
+/// What the dialog does on Start with full screen chosen (as the registry's default and every
+/// test so far had it), without showing it: 1, the game goes on (0 would be Cancel).
+fn start_dialog(c: &mut Cpu) {
+    win32::platform::mem().wr8(FULLSCREEN.at(), 1);
+    c.r[4] += 4; // the return address (cdecl, no arguments)
+    c.r[0] = 1;
 }
 
 // Example: the game's frame wait, where debug commands and savestates can run.

@@ -15,8 +15,10 @@ are in recomp_kit 8cdb619 (relocations of combined images, DLL seeds, 6 imports)
 
 ## 2. Window and menu
 
-- [x] the game opens its window: its start dialog ("Direct Draw Configuration"), then Glide
-      640x480
+- [x] the game opens its window: Glide 640x480. Its start dialog ("Direct Draw
+      Configuration": windowed or full screen, with Glide meaningless) is skipped by the hook
+      `start_dialog` (src/hooks.rs); with it went the dialog's tooltip hook
+      (SetWindowsHookExA WH_GETMESSAGE, 0x438180)
 - [x] the intro videos play (XANLIB.DLL compiled along)
 - [x] the main menu shows (`--shot`): after the intros (Escape skips them), New Game and
       Password
@@ -45,17 +47,12 @@ are in recomp_kit 8cdb619 (relocations of combined images, DLL seeds, 6 imports)
 
 - Xan videos are drawn every other line (black lines between, as the original did): double
   the lines or interpolate them (better than the original).
-- `SetWindowsHookExA(3)` (WH_GETMESSAGE, 0x438180) is the start dialog's tooltips: the hook
-  relays mouse messages to a tooltip window. Unsupported, the dialog has no tooltips; nothing
-  else depends on it (the dialog is to be replaced anyway, below).
 - The game's default keys (table 0x472140, no `KbdControls` in the registry): A/S left/right,
   Space jump, Ctrl, Z, X, PgUp, Enter, F1, NumLock, Esc. No arrow keys. Decided
   2026-12-13: keep the original keys for now (Options > Keyboard can change them).
 - The pause menu (Escape) is a Windows menu bar on the window: check that it shows and that
   Resume and the Options dialogs work (not checked yet).
 - Main menu: the mouse could choose New Game / Password (the game has no mouse there).
-- Startup dialog: skip it (choose Start) or show it only once; the port's own settings replace
-  it.
 
 ## Learned
 
