@@ -2,6 +2,7 @@
 //! plain Windows. The program (main.rs) runs it; the launcher (launcher/) shows its settings.
 
 pub mod hooks;
+pub mod wide;
 
 use recomp::smc::SmcSpec;
 use recomp::ver::Version;
@@ -117,16 +118,22 @@ impl Game for MyGame {
 
     fn options(&self) -> Vec<options::Page> {
         // the port's settings menu (F10), also the launcher's tabs
+        let mut rows = vec![
+            options::fullscreen(),
+            options::window_size(),
+            options::anti_aliasing(),
+            options::textures(),
+            options::frame_rate_display(),
+        ];
+        rows.extend(wide::options());
         vec![options::Page {
             title: "Display",
-            rows: vec![
-                options::fullscreen(),
-                options::window_size(),
-                options::anti_aliasing(),
-                options::textures(),
-                options::frame_rate_display(),
-            ],
+            rows,
         }]
+    }
+
+    fn glide(&self) -> Option<&'static dyn win32::GlideExt> {
+        Some(&GLIDE)
     }
 
     fn on_start(&self) {
@@ -139,6 +146,17 @@ impl Game for MyGame {
         {
             eprintln!("RESOURCE.CNF: {e}");
         }
+    }
+}
+
+/// What the game adds to the Glide renderer: widescreen.
+struct Glide;
+
+static GLIDE: Glide = Glide;
+
+impl win32::GlideExt for Glide {
+    fn aspect(&self, window: Option<f32>) -> f32 {
+        wide::aspect(window)
     }
 }
 

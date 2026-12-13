@@ -18,6 +18,23 @@
 0x442010 mouse_input  mouse as pad: x < 80 left (bit 1), x > 240 right (bit 2), buttons bits 0x40/0x80
 0x442180 key_down  keys[scan & 0xff] = 1 (0x629468)
 0x442190 key_up  keys[scan & 0xff] = 0
+0x40ce50 project_a  projects polygons (GTE in software): camera matrix [0x46ce58] (rows +0/+0xc/+0x18, translation +0x24..+0x2c), sx = 160 + x*H/z, sy = 120 + y*H/z (H 0x47037c), vertices z below H/64 get the factor of H/64; drops a quad whose corners are all outside 0..319 or 0..239; adds it to a depth list (0x815150, 1024)
+0x40d900 project_b  as project_a (another kind of polygon)
+0x40e3c0 project_c  as project_a
+0x40ee70 project_d  as project_a
+0x4108c0 project_e  as project_a
+0x411250 project_f  as project_a
+0x411c20 project_g  as project_a (points)
+0x434cf0 make_frustum  the view's four planes from H (argument) into [0x470950]+0x138..0x164, corners (±0x8000, ±0x6000, H/20); +0x12c..0x134 = (0, 0, 0x1000)
+0x43e710 level_frame  a level's or the map's frame: camera, objects, projection, then level_draw (via 0x412380)
+0x440000 ?  a renderer by function pointer: H back to 0xe9555 when [0x470950]+0x134 != 0x1000, projects (0x40c020) and draws the depth lists
+0x440c90 level_draw  background (0x422900 or 0x443a70), the depth lists (draw_lists), the HUD (0x44a720), present (0x453b10)
+0x449d20 draw_lists  draws the 1024 depth lists, far to near (each with 0x449d70; Glide: 0x44bff0)
+0x449f40 hud_picture  a 2D picture at x, y (320x240): hearts, the ankh, the treasure, the letters of hud_text
+0x44a540 hud_text  text at x, y; the 4th argument 0 left-aligned, 1 centred, 2 right-aligned
+0x44a720 hud  hearts and lives (top left), treasure and its count (top right, "X2"), the level's name and "Press X ..." (centred)
+0x453b10 present  pumps messages, pause, grBufferSwap (0x44ce70)
+0x47037c proj_h  the projection's distance H, 20.12 fixed (0xe9555 = 233.3); the camera zooms it (0x427f70); a table of reciprocals follows
 0x4709c0 no_cd  set by check_cd
 0x472140 key_table  default keys: Enter 0x8000, F1 0x4000, NumLock, Esc, Ctrl 0x10, Space 0x40 (jump), Z 0x80, X 0x20/0x08, PgUp 0x4, A 0x1 (left), S 0x2 (right)
 0x4725d8 fullscreen  the start dialog's choice; the window procedure positions the window when 0

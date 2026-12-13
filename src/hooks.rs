@@ -15,7 +15,25 @@ use recomp::ver::Us;
 
 /// Every hook: (address in the version that runs, function).
 pub fn all() -> Vec<(u32, Hook)> {
-    let table: &[(Us, Hook)] = &[(START_DIALOG, start_dialog)];
+    use crate::wide;
+    let p = wide::PROJECTIONS;
+    let table: &[(Us, Hook)] = &[
+        (START_DIALOG, start_dialog),
+        (p[0], wide::project0),
+        (p[1], wide::project1),
+        (p[2], wide::project2),
+        (p[3], wide::project3),
+        (p[4], wide::project4),
+        (p[5], wide::project5),
+        (p[6], wide::project6),
+        (wide::MAKE_FRUSTUM, wide::make_frustum),
+        (wide::WORLD, wide::world),
+        (wide::LEVEL_DRAW, wide::level_draw),
+        (wide::DRAW_LISTS, wide::draw_lists),
+        (wide::HUD, wide::hud),
+        (wide::HUD_TEXT, wide::hud_text),
+        (wide::HUD_PICTURE, wide::hud_picture),
+    ];
     table.iter().map(|&(a, h)| (a.at(), h)).collect()
 }
 

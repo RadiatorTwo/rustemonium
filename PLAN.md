@@ -42,7 +42,13 @@ are in recomp_kit 8cdb619 (relocations of combined images, DLL seeds, 6 imports)
       anti-aliasing, textures, frame rate display. Checked in the main menu, in a level and
       in the game's pause; resolution and fullscreen switched while a level runs
 - [x] high resolution: Glide draws at the window's size (1920x1440 checked)
-- [ ] widescreen (GUIDE 8c)
+- [x] widescreen (GUIDE 8c, `src/wide.rs`): levels and the map as wide as the window (H of
+      the projection and the view's planes times k, the 3D in `View::Tall`), the HUD's corners
+      at the edges and its size (100..200%) in the settings menu. Checked at 16:9 and 21:9
+      against 4:3 (same moment: the same heights in pixels), walking in Skull Fortress (the
+      sides filled, treasure at the edges shown), the main menu stays 4:3, switched off in
+      F10 while the map runs, a 4:3 window unchanged, HUD at 100/150/200%. Not checked:
+      resuming from the game's pause (see Open), the levels after Skull Fortress
 - [ ] more than 30 fps: the logic is fixed at 30 frames a second (`frame_wait` 0x4236d0), so
       vsync and a frame limit do nothing; it needs pictures in between (GUIDE 8b)
 - [ ] launcher in the game's look (`launcher/src/look.rs`)
