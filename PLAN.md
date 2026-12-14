@@ -32,7 +32,8 @@ are in recomp_kit 8cdb619 (relocations of combined images, DLL seeds, 6 imports)
 - [x] the first level starts and plays: New Game, the map (A/S walk, Space enters Skull
       Fortress), in the level walking, jumping, treasure counted (first minute only)
 - [ ] sound, music, videos
-- [ ] saving and loading
+- [ ] passwords (the game has no saving, only passwords: main menu Password, the pause's
+      Password > Display shows the current one): a password entered starts its level
 - [ ] the whole game played through
 
 ## 4. Port
