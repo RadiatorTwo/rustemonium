@@ -416,6 +416,62 @@ pub fn place(alpha: Option<u32>) {
     NOTED_N.fetch_add(n.objects.len() as u64, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// The main menu's figures (0x43fec0 draws each: their place, turn and pose worked out, then
+/// `draw_players`), as each call of `draw_players` in a menu frame found them: by (call, object).
+type MenuNoted = HashMap<(u32, u32), (bool, Hist<Pose>)>;
+static MENU: Mutex<Option<MenuNoted>> = Mutex::new(None);
+
+/// In the menu's logic frame `frame`, at its `call`-th `draw_players`: the figures as drawn.
+pub fn menu_noted(frame: u64, call: u32) {
+    let mut n = MENU.lock().unwrap();
+    let map = n.get_or_insert_with(Default::default);
+    // what earlier frames left (figures gone)
+    map.retain(|_, (_, h)| h.frame + 1 >= frame);
+    for (o, player) in objects() {
+        let Some(pose) = read_pose(o, player) else {
+            continue;
+        };
+        let before = map.get(&(call, o)).filter(|h| h.0 == player).map(|h| &h.1);
+        let h = Hist::note(before, frame, pose);
+        map.insert((call, o), (player, h));
+    }
+}
+
+/// In a menu picture, at its `call`-th `draw_players`: the figures between the last two logic
+/// frames (the picture worked out their next frame's pose: replaced).
+pub fn menu_place(call: u32, alpha: Option<u32>) {
+    let Some(alpha) = alpha else {
+        return;
+    };
+    let n = MENU.lock().unwrap();
+    let Some(map) = n.as_ref() else {
+        return;
+    };
+    for (&(k, o), (player, h)) in map {
+        if k != call {
+            continue;
+        }
+        // (another kind of object at that address now: left alone)
+        if read_pose(o, *player).is_none_or(|p| p.at_offset != h.cur.at_offset) {
+            continue;
+        }
+        let p = h
+            .prev
+            .and_then(|prev| mix_pose(&prev, &h.cur, alpha))
+            .unwrap_or(h.cur);
+        NOTED_N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if p != h.cur {
+            MIXED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        write_pose(o, &p);
+    }
+}
+
+/// Out of the menu: nothing to interpolate from.
+pub fn menu_forget() {
+    *MENU.lock().unwrap() = None;
+}
+
 /// The angle (degrees) between two quaternions (0x8000 = 1).
 fn turn_between(a: &[i32; 4], b: &[i32; 4]) -> f64 {
     let f = |q: &[i32; 4]| q.map(|v| v as f64 / 32768.0);

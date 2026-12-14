@@ -21,12 +21,15 @@
 //! before the picture, with the turn handed to the game's other threads.
 //!
 //! The demo (a level playing by itself when the main menu waits, 0x45a210) runs level frames
-//! the same way, its wait `WAIT_UNTIL`. The menus (their own loop, 15 pictures a second) and
-//! the videos stay as they are.
+//! the same way, its wait `WAIT_UNTIL`. The main menu (its own loop at 30 frames a second,
+//! `MENU_FRAME`, two animated figures) too: its logic frame's drawing is left out, its pictures
+//! are `MENU_FRAME` again (its wait none), the figures' places, turns and poses as its logic
+//! frames drew them, mixed (`draw_players`, `pictures::menu_place`). The videos stay as they
+//! are.
 
 use recomp::rt::{Cpu, EAX, ESP, call_original};
 use recomp::ver::Us;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 use win32::platform::glide;
@@ -71,6 +74,32 @@ pub const CAMERA_MOVES: [Us; 2] = [Us(0x4356c0), Us(0x4358e0)];
 pub const PUMP_MESSAGES: Us = Us(0x436e20);
 /// Pumps messages while the game's pause menu is up.
 pub const PAUSE_WAIT: Us = Us(0x436f80);
+
+/// The main menu's frame (cdecl: the button chosen, then its two figures, 0x1c bytes each in
+/// the loop's frame on the stack; its loop calls it at 0x43f5ac): the background, the
+/// figures (0x43fec0 each: their place, turn and the pose of their animation's next step, then
+/// `DRAW_PLAYERS`), the buttons (0x440790), then 0x4405e0 (the swap and `FRAME_WAIT`,
+/// returning to `MENU_WAIT_RETURN`).
+pub const MENU_FRAME: Us = Us(0x43fe60);
+/// Where the main menu's loop goes on after `MENU_FRAME`.
+const MENU_FRAME_RETURN: Us = Us(0x43f5b1);
+/// The main menu's figures: their records' size (`MENU_FRAME`'s second argument, two of them).
+const MENU_FIGURES_BYTES: u32 = 2 * 0x1c;
+/// Where 0x4405e0 goes on after `FRAME_WAIT` (in `MENU_FRAME`).
+const MENU_WAIT_RETURN: Us = Us(0x4405ff);
+/// Draws the players' list (the menu's figures too).
+pub const DRAW_PLAYERS: Us = Us(0x40c020);
+
+/// The main menu's logic frame runs (its drawing left out: the pictures after it show it).
+static MENU: AtomicBool = AtomicBool::new(false);
+/// A picture of the main menu is being drawn.
+static MENU_PICTURE: AtomicBool = AtomicBool::new(false);
+/// `MENU_FRAME`'s arguments in the last logic frame.
+static MENU_ARGS: Mutex<[u32; 2]> = Mutex::new([0; 2]);
+/// `DRAW_PLAYERS`' calls in this menu frame or picture.
+static MENU_CALL: AtomicU32 = AtomicU32::new(0);
+/// The menu picture's alpha.
+static MENU_ALPHA: Mutex<Option<u32>> = Mutex::new(None);
 
 /// The game's logic rate.
 const RATE: u32 = 30;
@@ -164,12 +193,24 @@ pub fn level_picture(c: &mut Cpu) {
     }
 }
 
-/// The game's frame wait: from its loop, ours.
+/// The game's frame wait: from its loop and from the main menu's, ours; in a menu picture none.
 pub fn frame_wait(c: &mut Cpu) {
-    if off() || return_address(c) != LOOP_WAIT_RETURN.at() {
-        return call_original(c, FRAME_WAIT.at());
+    let ret = return_address(c);
+    if MENU_PICTURE.load(Ordering::Relaxed) && ret == MENU_WAIT_RETURN.at() {
+        let now = guest_call(c, NOW_MS.at(), &[]);
+        skip(c);
+        c.r[EAX] = now;
+        return;
     }
-    wait(c);
+    if !off() && ret == LOOP_WAIT_RETURN.at() {
+        return wait(c, Loop::Level);
+    }
+    if !off() && ret == MENU_WAIT_RETURN.at() && MENU.load(Ordering::Relaxed) {
+        // the menu's own drawing was left out up to here
+        glide::set_discard(false);
+        return wait(c, Loop::Menu);
+    }
+    call_original(c, FRAME_WAIT.at());
 }
 
 /// The game's wait for a time: from the demo's loop, ours.
@@ -177,12 +218,51 @@ pub fn wait_until(c: &mut Cpu) {
     if off() || return_address(c) != DEMO_WAIT_RETURN.at() {
         return call_original(c, WAIT_UNTIL.at());
     }
-    wait(c);
+    wait(c, Loop::Level);
+}
+
+/// The main menu's frame: from its loop, its drawing left out (the pictures in its wait show
+/// it).
+pub fn menu_frame(c: &mut Cpu) {
+    if off() || in_picture() || return_address(c) != MENU_FRAME_RETURN.at() {
+        return call_original(c, MENU_FRAME.at());
+    }
+    let m = mem();
+    let sp = c.r[ESP];
+    *MENU_ARGS.lock().unwrap() = std::array::from_fn(|k| m.rd32(sp + 4 + 4 * k as u32));
+    MENU_CALL.store(0, Ordering::Relaxed);
+    MENU.store(true, Ordering::Relaxed);
+    glide::set_discard(true);
+    call_original(c, MENU_FRAME.at());
+    glide::set_discard(false);
+    MENU.store(false, Ordering::Relaxed);
+}
+
+/// The players drawn: in the main menu's logic frame their places noted, in its pictures put
+/// between the last two frames.
+pub fn draw_players(c: &mut Cpu) {
+    if MENU.load(Ordering::Relaxed) && !in_picture() {
+        let call = MENU_CALL.fetch_add(1, Ordering::Relaxed);
+        crate::pictures::menu_noted(FRAME.load(Ordering::Relaxed), call);
+    } else if MENU_PICTURE.load(Ordering::Relaxed) {
+        let call = MENU_CALL.fetch_add(1, Ordering::Relaxed);
+        crate::pictures::menu_place(call, *MENU_ALPHA.lock().unwrap());
+    }
+    call_original(c, DRAW_PLAYERS.at());
+}
+
+/// Which loop waits.
+#[derive(Clone, Copy, PartialEq)]
+enum Loop {
+    /// the game's (a level, the map) or the demo's
+    Level,
+    /// the main menu's
+    Menu,
 }
 
 /// The wait after a logic frame (cdecl; returns the game's time): pictures until the next
 /// one is due.
-fn wait(c: &mut Cpu) {
+fn wait(c: &mut Cpu, kind: Loop) {
     let gap = LAST
         .lock()
         .unwrap()
@@ -191,12 +271,15 @@ fn wait(c: &mut Cpu) {
         // (re)entering the loop: a new grid, nothing to interpolate from
         LOGIC.reset();
         crate::pictures::forget();
+        crate::pictures::menu_forget();
         FRAME.store(0, Ordering::Relaxed);
     }
     let f = FRAME.load(Ordering::Relaxed);
     // the logic frame's time: since the last wait
     let logic = LAST.lock().unwrap().map_or(Duration::ZERO, |t| t.elapsed());
-    crate::pictures::noted(f);
+    if kind == Loop::Level {
+        crate::pictures::noted(f);
+    }
     let mut pictures = 0u32;
     let mut drawing = Duration::ZERO;
     let mut one = |c: &mut Cpu| {
@@ -209,12 +292,19 @@ fn wait(c: &mut Cpu) {
         }
         let t = Instant::now();
         let paced = PACED.load(Ordering::Relaxed);
-        picture(c);
-        let d = t.elapsed();
+        match kind {
+            Loop::Level => picture(c),
+            Loop::Menu => menu_picture(c),
+        }        let d = t.elapsed();
         drawing += d;
         pictures += 1;
         // the cost's running mean (an eighth of each new one), without the wait for the turn
-        let cost = (d.as_nanos() as u64).saturating_sub(PACED.load(Ordering::Relaxed) - paced);
+        // (a picture much longer than a logic frame is an outlier, the first after loading: the
+        // main menu's first took a second, and the pictures were paced a second apart, the pace
+        // set by their cost, for several seconds)
+        let cost = (d.as_nanos() as u64)
+            .saturating_sub(PACED.load(Ordering::Relaxed) - paced)
+            .min(2 * LOGIC.frame_time().as_nanos() as u64);
         let old = PICTURE_COST.load(Ordering::Relaxed);
         let new = if old == 0 {
             cost
@@ -291,6 +381,56 @@ fn picture(c: &mut Cpu) {
     KEEPING.fetch_add(ns(t1 - t0) + ns(t2.elapsed()), Ordering::Relaxed);
 }
 
+/// A picture of the main menu between logic frames: its frame again with the last one's
+/// arguments (the swap in it, its wait none), the figures between the last two frames
+/// (`draw_players`), everything it changed put back.
+fn menu_picture(c: &mut Cpu) {
+    let m = mem();
+    let args = *MENU_ARGS.lock().unwrap();
+    let t0 = Instant::now();
+    let regs = tween::save(c);
+    let heap = Statics {
+        range: win32::platform::heap_range(),
+        left: &[],
+    };
+    let saved = (STATICS.save(), heap.save());
+    // the figures' records lie in the loop's frame on the stack
+    let figures: Vec<u32> = (0..MENU_FIGURES_BYTES / 4)
+        .map(|k| m.rd32(args[1] + 4 * k))
+        .collect();
+    let t1 = Instant::now();
+    win32::platform::heap_keep(true);
+    let alpha = if no_tween() {
+        None
+    } else {
+        LOGIC.alpha(PACER.next_shown())
+    };
+    *MENU_ALPHA.lock().unwrap() = alpha;
+    MENU_CALL.store(0, Ordering::Relaxed);
+    PICTURE.store(true, Ordering::Relaxed);
+    MENU_PICTURE.store(true, Ordering::Relaxed);
+    hold_turn(true);
+    guest_call(c, MENU_FRAME.at(), &args);
+    hold_turn(false);
+    MENU_PICTURE.store(false, Ordering::Relaxed);
+    PICTURE.store(false, Ordering::Relaxed);
+    if logging() {
+        picture_log(alpha, "menu");
+    }
+    if win32::platform::heap_keep(false) && recomp::config::env("FRAME_LOG").is_some() {
+        eprintln!("frames: a menu picture changed the heap's blocks (put back)");
+    }
+    let t2 = Instant::now();
+    STATICS.restore(saved.0);
+    heap.restore(saved.1);
+    for (k, v) in figures.iter().enumerate() {
+        m.wr32(args[1] + 4 * k as u32, *v);
+    }
+    tween::restore(c, &regs);
+    let ns = |d: Duration| d.as_nanos() as u64;
+    KEEPING.fetch_add(ns(t1 - t0) + ns(t2.elapsed()), Ordering::Relaxed);
+}
+
 /// Time (ns) spent saving and putting back the game's memory around pictures (`--frame-log`).
 static KEEPING: AtomicU64 = AtomicU64::new(0);
 
@@ -303,7 +443,8 @@ pub const LOOK_ANGLES: Us = Us(0x433ac0);
 /// little different from the mixed ones whose fractions the matrix gets: the picture shook by
 /// up to an angle's unit.
 pub fn look_angles(c: &mut Cpu) {
-    if in_picture() {
+    // (the menu's figures each set their own view: worked out in its pictures too)
+    if in_picture() && !MENU_PICTURE.load(Ordering::Relaxed) {
         return skip(c);
     }
     call_original(c, LOOK_ANGLES.at());

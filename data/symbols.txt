@@ -57,7 +57,10 @@
 0x411c20 project_g  as project_a (points)
 0x434cf0 make_frustum  the view's four planes from H (argument) into [0x470950]+0x138..0x164, corners (±0x8000, ±0x6000, H/20); +0x12c..0x134 = (0, 0, 0x1000)
 0x43e710 level_frame  a level's or the map's frame: camera, objects, projection, then level_draw (via 0x412380)
-0x440000 ?  a renderer by function pointer: H back to 0xe9555 when [0x470950]+0x134 != 0x1000, projects (0x40c020) and draws the depth lists
+0x440000 ?  part of menu_figure (0x43fec0; the boundary found there is wrong): H back to 0xe9555 when [0x470950]+0x134 != 0x1000, projects (0x40c020) and draws the depth lists
+0x43fe60 menu_frame  the main menu's frame (cdecl: the button chosen, its two figures' records, 0x1c bytes each): background (0x43fcb0, 0x443150), the figures (menu_figure each), the buttons (0x440790), then 0x4405e0 (0x4524f0, present, 0x454020, frame_wait returning to 0x4405ff); its loop calls it at 0x43f5ac, 30 frames a second
+0x43fec0 menu_figure  one figure of the main menu (the record: the object, its offset x, y, z and angles): a fixed camera, the object at the camera's point plus the offset, turned by angles (+0x4c = 0x10000), its animation one step on ([obj+0x82] of [[obj+0x68]+0xa] steps, pose by 0x432310), then draw_players and draw_lists; the level [0x814264] set to a blank one meanwhile
+0x443150 menu_background  the main menu's background, a 320x240 picture copied doubled into the LFB (0x44bc20: grLfbLock, the copy, grLfbUnlock) every frame
 0x440c90 level_draw  background (0x422900 or 0x443a70), the depth lists (draw_lists), the HUD (0x44a720), present (0x453b10)
 0x449d20 draw_lists  draws the 1024 depth lists, far to near (each with 0x449d70; Glide: 0x44bff0)
 0x449d70 draw_poly  a polygon of a depth list (the chain at +0x28 first): its corners' records at +8, +0xc, +0x10, +0x14 (sx, sy as i16, then camera-space x, y, z times 32 at +4, +8, +0xc), copied to 0x8141a0..0x8141bc, then 0x44bff0 (Glide), 0x406890 or 0x444ea0

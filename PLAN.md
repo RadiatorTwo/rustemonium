@@ -95,6 +95,22 @@ are in recomp_kit 8cdb619 (relocations of combined images, DLL seeds, 6 imports)
       7.2 ms without a picture (1.6 ms elsewhere; the speed was right, a picture was missing).
       Now up to 64: 2.1 ms there (median), 17..21 pictures a frame (also in recomp_kit,
       7c55ba1)
+- [x] the main menu between frames too (2026-12-14): it ran at 30 pictures a second, its two
+      figures animated (the jester and Nikki). Its loop (`MENU_FRAME` 0x43fe60, its wait in
+      0x4405e0) now gets pictures as a level: the logic frame's drawing left out, pictures of
+      `MENU_FRAME` again (its wait none, the game's data, heap and the figures' records on the
+      stack put back), the figures' places, turns and poses mixed between the last two frames
+      at `draw_players` (as each logic frame drew them: the drawing works out the next step of
+      the animation). Found along the way: the menu's background is a full-screen LFB copy every
+      frame (1.6 ms in grLfbUnlock): the same pixels as the last time are now drawn again
+      without converting and sending them (crates/win32 glide.rs `LfbDrawn`), a picture 2.5 ms
+      instead of 4.6 (13 pictures a logic frame at 480 Hz instead of 7); and a first picture of a
+      second (after loading) set the pace of the pictures for seconds (each paced by their
+      cost's mean): a cost counts at most two logic frames. Checked: `--frame-log` (57 objects
+      followed, 17 moved a picture), all pictures of 2 s (`stepmap2.py`: the figures change
+      within logic frames as across them), the figures' look picture by picture, New Game by
+      Enter from the menu, the map and Skull Fortress after it (13 pictures a logic frame, HUD
+      right), New Game by the pad's A (scripted)
 - [x] our overlays in the game's look (2026-12-14): the dialogs, the pause menu and F10 take
       `Game::palette` (crates/win32, default the old blue): the main menu's colours measured on
       its screen (violet panels, gold frames, magenta buttons, pale gold letters with a dark
@@ -151,8 +167,10 @@ are in recomp_kit 8cdb619 (relocations of combined images, DLL seeds, 6 imports)
 - Pictures between frames: turns of more than 150° in a frame still step (rare: ~0.01 a
   frame in the demo). Kinds 3 and 9 were not seen in a level yet (only Skull Fortress and the
   map checked): a player riding a kind 9 (0x413dba puts the player's place into the
-  platform's frame and back) is not checked between frames. The menus stay at 15 fps (their
-  own loop).
+  platform's frame and back) is not checked between frames. Measured in the demo (all
+  pictures, blocks of 16 pixels that change only across logic frames, `stepmap2.py`): nothing
+  in the level steps. Not measured: later levels and bosses, the password screen, a level's
+  end.
 - Sporadic logic frames of 40-70 ms (also with `--no-pictures`: the drawing of a logic frame
   took 23-77 ms): seen with 50-70% CPU load from other programs, not found in quiet runs.
 
