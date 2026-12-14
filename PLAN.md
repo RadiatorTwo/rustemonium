@@ -31,7 +31,8 @@ are in recomp_kit 8cdb619 (relocations of combined images, DLL seeds, 6 imports)
 
 - [x] the first level starts and plays: New Game, the map (A/S walk, Space enters Skull
       Fortress), in the level walking, jumping, treasure counted (first minute only)
-- [ ] sound, music, videos
+- [x] sound, music, videos (2026-12-14, checked by playing: DirectSound, CD audio through
+      MCI, the Xan videos; their black lines in between see Open)
 - [ ] passwords (the game has no saving, only passwords: main menu Password, the pause's
       Password > Display shows the current one): a password entered starts its level
 - [ ] the whole game played through
@@ -101,7 +102,13 @@ are in recomp_kit 8cdb619 (relocations of combined images, DLL seeds, 6 imports)
       wider than MS Sans Serif's: "Of"/"Ful" for Off/Full in Volumes) grows out of it inside
       the dialog; a message box is as wide as its title. Checked: pause menu, Volumes, the Exit
       question, F10 (screenshots)
-- [ ] launcher in the game's look (`launcher/src/look.rs`)
+- [x] launcher in the game's look (2026-12-14, `launcher/src/look.rs`): the main menu's style,
+      drawn by us (no picture or font of the game): a plum background with faint spirals and
+      sparkles, the title in bouncing gold letters with an orange edge, the tab's plate violet
+      in a gold frame with gems, tabs and buttons magenta plaques in gold frames, pale gold
+      letters with a dark shadow; the window's icon a gold "!". Checked (screenshots): the tabs
+      Game, Display (an open list too) and Saves. Not seen: the restore question (needs an
+      installed game with a backup)
 - [x] gamepad (2026-12-14, `src/pad.rs`): the game reads one winmm joystick (0x441c50: X/Y
       beyond half way, buttons 1..4 through its joystick table 0x4721a0 to Fire, Switch player,
       Jump, Special); every pad is that joystick (`pads_as_one`, one player). The D-pad moves as
