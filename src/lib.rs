@@ -218,8 +218,8 @@ impl Game for MyGame {
     }
 }
 
-/// What the game adds to the Glide renderer: widescreen, the pictures' pace, the vertices'
-/// exact places.
+/// What the game adds to the Glide renderer: widescreen, the pictures' pace, filtered textures,
+/// the vertices' exact places.
 struct Glide;
 
 static GLIDE: Glide = Glide;
@@ -231,6 +231,11 @@ impl win32::GlideExt for Glide {
 
     fn before_shown(&self) {
         frames::before_shown();
+    }
+
+    fn filter_all(&self) -> bool {
+        // it never calls grTexFilterMode: Glide's default, point sampled
+        true
     }
 
     fn vertex(&self, x: f32, y: f32, _oow: f32) -> Option<(f32, f32)> {

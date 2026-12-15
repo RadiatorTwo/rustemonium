@@ -162,6 +162,24 @@ are in recomp_kit 8cdb619 (relocations of combined images, DLL seeds, 6 imports)
       vertex (subpixel.rs), a binary search a Glide call (`rt_lookup`: XANLIB.DLL lies above the
       thunks), single movs/stos as calls (`Lifter::move_one`). LTO (thin) measured: no gain.
       Checked: all tests, the map and Skull Fortress old against new (screenshots)
+- [x] texture filter (2026-12-16): F10's "Textures" did nothing, the game never calls
+      grTexFilterMode (point sampled) and the renderer filtered only what a game filters. Now
+      `GlideExt::filter_all`: all textures (world, figures, HUD) trilinear or anisotropic,
+      "Original" as before. The background's tiles (16x16, a texture each) got hard lines at
+      their edges: they are drawn point sampled and then filtered as one picture
+      (crates/win32 `smooth.rs`, `glide::tiles`, `smooth_tiles`, which also moves them by the
+      scroll's fraction). Checked: map and Skull Fortress at 4:3 and 16:9 against
+      `--filter=0`, switched in F10; a picture costs ~0.1 ms more at 1920x1080. Not looked at:
+      later levels
+- [x] crash on entering a level (2026-12-16; 2 of 18 starts before the texture filter too):
+      the game loads a level in a thread of its own (0x43a720) while the map is drawn, and
+      imports run without the turn: what its ReadFile wrote into the heap during a picture
+      between frames was put back with the picture's changes ("guest memory read" in 0x45b070
+      or 0x45aa70). Now `hold_memory`: a picture holds guest memory from keeping to putting
+      back; ReadFile, mmioRead and the heap wait for it. The same with a new thread's argument,
+      written to its stack before it had the turn (`guest_call`). Checked: with ReadFile slowed
+      the old build failed 17 of 18 times, the fixed one never in 0x45b070/0x45aa70; the final
+      build 80 of 80 starts, eight at a time
 - [ ] release (tag `v*`)
 
 ## Open
@@ -192,6 +210,7 @@ are in recomp_kit 8cdb619 (relocations of combined images, DLL seeds, 6 imports)
   watch's system calls ~9 %. Unlimited on a busy computer a rare picture of 20-55 ms (once
   1.3 s): the game thread waits for a lock, probably the present thread's; not found.
 - For recomp_kit too (ask): `Turns`, `period_on`, `written_so_far`, `Textures`, `far`, `move_one`.
+  (In recomp_kit 226d54d: `hold_memory`, `filter_all`, `smooth.rs`.)
 
 ## Learned
 

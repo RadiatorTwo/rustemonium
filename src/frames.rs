@@ -346,6 +346,8 @@ fn picture(c: &mut Cpu) {
         return;
     }
     let t0 = Instant::now();
+    // (a level is loaded by a thread of its own while the map is drawn)
+    let _memory = win32::platform::hold_memory();
     let regs = tween::save(c);
     let heap = Statics {
         range: win32::platform::heap_range(),
@@ -395,6 +397,8 @@ fn menu_picture(c: &mut Cpu) {
     let m = mem();
     let args = *MENU_ARGS.lock().unwrap();
     let t0 = Instant::now();
+    // (a level is loaded by a thread of its own while the map is drawn)
+    let _memory = win32::platform::hold_memory();
     let regs = tween::save(c);
     let heap = Statics {
         range: win32::platform::heap_range(),

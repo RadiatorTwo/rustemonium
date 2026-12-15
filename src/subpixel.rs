@@ -14,6 +14,7 @@
 use recomp::rt::{Cpu, ESP, call_original};
 use recomp::ver::Us;
 use std::cell::Cell;
+use win32::platform::glide;
 use win32::platform::mem;
 use win32::platform::setting::Setting;
 
@@ -133,7 +134,17 @@ pub fn background(c: &mut Cpu) {
         .flatten();
     // the tiles (and the sky's fill below the horizon, 0x443a70) lie at minus the scroll;
     // Glide's units are twice the 320x240 pixels
-    BACKGROUND_SHIFT.set(shift.map(|(dx, dy)| ((-2.0 * dx) as f32, (-2.0 * dy) as f32)));
+    let shift = shift.map(|(dx, dy)| ((-2.0 * dx) as f32, (-2.0 * dy) as f32));
+    if glide::filters_all() {
+        // each tile is a texture of its own, the filter would stop at its edges: the tiles as
+        // they are, then filtered (and moved) as one picture; a texel is a 320x240 pixel
+        glide::tiles(true);
+        call_original(c, BACKGROUND.at());
+        glide::tiles(false);
+        glide::smooth_tiles(2.0, shift.unwrap_or_default());
+        return;
+    }
+    BACKGROUND_SHIFT.set(shift);
     call_original(c, BACKGROUND.at());
     BACKGROUND_SHIFT.set(None);
 }
