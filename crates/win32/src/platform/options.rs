@@ -784,7 +784,13 @@ impl Menu {
             if on {
                 cv.frame(t, pal().edge_hi);
             }
-            cv.label(t, page.title, if on { pal().text } else { pal().text_off }, 1, 2);
+            cv.label(
+                t,
+                page.title,
+                if on { pal().text } else { pal().text_off },
+                1,
+                2,
+            );
         }
         let rows = self.rows();
         let scale = self.scale();
@@ -800,14 +806,26 @@ impl Menu {
                 cv.frame(rr, pal().edge_hi);
             }
             let Some(r) = rows.get(k) else {
-                cv.label(rr, if self.bar { "Back" } else { "Close" }, pal().text, 1, scale);
+                cv.label(
+                    rr,
+                    if self.bar { "Back" } else { "Close" },
+                    pal().text,
+                    1,
+                    scale,
+                );
                 continue;
             };
             if let Kind::Command(_) = &r.kind {
                 cv.label(rr, r.name, pal().text, 1, scale);
                 continue;
             }
-            cv.label([rr[0] + 12, rr[1], rr[2], rr[3]], r.name, pal().text, 0, scale);
+            cv.label(
+                [rr[0] + 12, rr[1], rr[2], rr[3]],
+                r.name,
+                pal().text,
+                0,
+                scale,
+            );
             let v = value_rect(rr);
             if let Kind::Bind(text, ..) = &r.kind {
                 if self.capture == Some(k) {
@@ -840,13 +858,25 @@ impl Menu {
             Some(r) => r.note,
             None => "",
         };
-        cv.label([p[0], p[3] - 46, p[2], p[3] - 30], note, pal().text_off, 1, 1);
+        cv.label(
+            [p[0], p[3] - 46, p[2], p[3] - 30],
+            note,
+            pal().text_off,
+            1,
+            1,
+        );
         let help = if self.bar {
             "Arrows: choose   PgUp/PgDn: menu   Enter: take   Esc: back".to_string()
         } else {
             format!("Arrows: choose and change   PgUp/PgDn: page   {key} or Esc: close")
         };
-        cv.label([p[0], p[3] - 26, p[2], p[3] - 8], &help, pal().text_off, 1, 1);
+        cv.label(
+            [p[0], p[3] - 26, p[2], p[3] - 8],
+            &help,
+            pal().text_off,
+            1,
+            1,
+        );
         cv.px
     }
 
@@ -961,7 +991,6 @@ fn inside(r: [i32; 4], x: i32, y: i32) -> bool {
 fn inset(r: [i32; 4], d: i32) -> [i32; 4] {
     [r[0] + d, r[1] + d, r[2] - d, r[3] - d]
 }
-
 
 /// The game's colours (`Game::palette`).
 fn pal() -> crate::game::Palette {

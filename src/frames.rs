@@ -16,9 +16,9 @@
 //! afterwards (`tween::Statics`, the heap's bookkeeping with `heap_keep`). Each picture shows
 //! the game between its last two logic frames (`pictures.rs`), a frame late.
 //!
-//! Pacing: a picture is shown no sooner than the frame limit allows (`frame_limit::pace`, at
-//! least as long as a picture costs), whole refreshes apart with vsync; the wait for it is
-//! before the picture, with the turn handed to the game's other threads.
+//! Pacing: a picture is shown no sooner than the frame limit allows (`frame_limit::pace`), with
+//! vsync at the display's refreshes and at least as long apart as a picture costs; the wait for
+//! it is before the picture, with the turn handed to the game's other threads.
 //!
 //! The demo (a level playing by itself when the main menu waits, 0x45a210) runs level frames
 //! the same way, its wait `WAIT_UNTIL`. The main menu (its own loop at 30 frames a second,
@@ -289,16 +289,20 @@ fn wait(c: &mut Cpu, kind: Loop) {
         // the wait for the picture's turn mostly before it, with the turn handed over: inside
         // the picture the turn is held (`hold_turn`), and the game's other threads (its timer)
         // waited through all pictures and ran late in the logic frame (40 ms ones)
-        let start = PACER.next_shown().checked_sub(shortest());
-        if let Some(start) = start.filter(|&t| t > Instant::now()) {
-            without_turn(|| tween::sleep_until(start));
-        }
+        // (also without a wait, unlimited: the threads waiting for the turn go first)
+        let start = PACER.next_shown().checked_sub(lead());
+        without_turn(|| {
+            if let Some(start) = start {
+                tween::sleep_until(start)
+            }
+        });
         let t = Instant::now();
         let paced = PACED.load(Ordering::Relaxed);
         match kind {
             Loop::Level => picture(c),
             Loop::Menu => menu_picture(c),
-        }        let d = t.elapsed();
+        }
+        let d = t.elapsed();
         drawing += d;
         pictures += 1;
         // the cost's running mean (an eighth of each new one), without the wait for the turn
@@ -489,32 +493,27 @@ static PICTURE_COST: AtomicU64 = AtomicU64::new(0);
 /// Time (ns) waited for the swaps' turns (`before_shown`).
 static PACED: AtomicU64 = AtomicU64::new(0);
 
-/// The shortest time between two pictures the computer keeps to: a little more than a picture
-/// takes. On a display faster than that a picture every refresh came out as one now every
-/// refresh, now every second (480 Hz, pictures of 2.3 ms): with vsync the pictures now come
-/// every n refreshes, steadily (GUIDE 8b, point 14).
-fn shortest() -> Duration {
+/// How long before its turn a picture is begun: a little more than it takes.
+fn lead() -> Duration {
     Duration::from_nanos(PICTURE_COST.load(Ordering::Relaxed)).mul_f64(1.25)
 }
 
-/// The time between two pictures the settings ask for (zero: unlimited): the limit, with vsync
-/// a whole number of the display's refreshes.
+/// The shortest time between two pictures the computer keeps to with vsync: `lead`. On a display faster than that a picture every refresh came out as one now every
+/// refresh, now every second (480 Hz, pictures of 2.3 ms): with vsync the pictures now come
+/// every n refreshes, steadily (GUIDE 8b, point 14).
+fn shortest() -> Duration {
+    // (without vsync there are no refreshes to keep to: kept to it there, a fifth of the pictures
+    // the computer can draw were waited away)
+    if frame_limit::vsync() {
+        lead()
+    } else {
+        Duration::ZERO
+    }
+}
+
+/// The time between two pictures the settings ask for (zero: unlimited).
 fn period() -> Duration {
-    let min = frame_limit::min_period().max(shortest());
-    if !frame_limit::vsync() {
-        return min;
-    }
-    let every = win32::platform::window::vblank()
-        .map(|(_, every)| every)
-        .or_else(|| {
-            win32::platform::window::refresh_hz().map(|hz| Duration::from_secs_f64(1.0 / hz))
-        });
-    match every {
-        Some(every) if !every.is_zero() => {
-            every * (min.div_duration_f64(every) - 0.02).ceil().max(1.0) as u32
-        }
-        _ => min,
-    }
+    frame_limit::period(shortest()).0
 }
 
 /// At each buffer swap: the pictures' pace (vsync and the frame limit of the settings menu).
@@ -605,9 +604,7 @@ fn log(frame: u64, pictures: u32, drawing: Duration, logic: Duration) {
             ms(s.2) / 300.0,
             ms(s.3)
         );
-        let fine = crate::subpixel::FINE.swap(0, Ordering::Relaxed);
-        let whole = crate::subpixel::WHOLE.swap(0, Ordering::Relaxed);
-        let other = crate::subpixel::OTHER.swap(0, Ordering::Relaxed);
+        let [fine, whole, other] = crate::subpixel::drawn();
         eprintln!(
             "frames {frame}: vertices of the depth lists at their exact place {fine}, whole {whole}, others {other}"
         );

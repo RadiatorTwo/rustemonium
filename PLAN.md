@@ -149,6 +149,19 @@ are in recomp_kit 8cdb619 (relocations of combined images, DLL seeds, 6 imports)
       along the way: after a menu the pad's Start was out of step (its release went to the
       menu), so the next Start did not pause; and `--shot` wrote a stale picture of the
       present thread over a dialog (both fixed in crates/win32)
+- [x] speed, first round (2026-12-15; 5800X3D, 480 Hz, other programs at 50-80 % CPU). Max FPS
+      144 with vsync showed 115: the limit was rounded to whole refreshes (4 = 120), and the
+      compositor's refresh (`window::vblank`) is off by up to half a refresh while our pictures
+      are shown, so every sixth turn was missed and moved all after it. Now `tween::Turns`
+      (smoothed grid, turns keep to the period on average) and `frame_limit::period_on` (the
+      limit itself when no whole number of refreshes is near): 144. Unlimited without vsync:
+      map 600-690 -> 1000-1200, Skull Fortress 700-850 -> 1250-1450; vsync unlimited 440 -> 475.
+      What cost: a fifth waited away without vsync (`shortest`), the write watch restarted before
+      the putting back (a page fault a page, `tween::Statics`), five tree lookups a polygon
+      (`Glide::add`), all ~1000 objects gone through a picture (`pictures::moving`), a lock a
+      vertex (subpixel.rs), a binary search a Glide call (`rt_lookup`: XANLIB.DLL lies above the
+      thunks), single movs/stos as calls (`Lifter::move_one`). LTO (thin) measured: no gain.
+      Checked: all tests, the map and Skull Fortress old against new (screenshots)
 - [ ] release (tag `v*`)
 
 ## Open
@@ -173,6 +186,12 @@ are in recomp_kit 8cdb619 (relocations of combined images, DLL seeds, 6 imports)
   end.
 - Sporadic logic frames of 40-70 ms (also with `--no-pictures`: the drawing of a logic frame
   took 23-77 ms): seen with 50-70% CPU load from other programs, not found in quiet runs.
+
+- Speed, next: the game's own code is now about half of a picture (0x44bff0, 0x4125e0, 0x40ee70,
+  0x44fe90: candidates for Rust, GUIDE 8a point 4), `rt_string` (scas/cmps) ~5 %, the write
+  watch's system calls ~9 %. Unlimited on a busy computer a rare picture of 20-55 ms (once
+  1.3 s): the game thread waits for a lock, probably the present thread's; not found.
+- For recomp_kit too (ask): `Turns`, `period_on`, `written_so_far`, `Textures`, `far`, `move_one`.
 
 ## Learned
 

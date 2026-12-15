@@ -345,12 +345,7 @@ fn frame_around(r: Rect) -> Vec<u32> {
     // the game's focus colour (Game::palette), 2 pixels wide, with a soft pixel either side
     let focus = crate::game::game().palette().focus;
     let soft = focus & 0x00ff_ffff | 0x6000_0000;
-    let rings = [
-        (4, soft),
-        (3, focus),
-        (2, focus),
-        (1, soft),
-    ];
+    let rings = [(4, soft), (3, focus), (2, focus), (1, soft)];
     for (grow, colour) in rings {
         let (x0, y0, x1, y1) = (
             r.0 - grow,

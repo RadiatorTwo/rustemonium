@@ -324,7 +324,10 @@ fn from_image(path: &Path, root: &Path) -> Result<(), String> {
             iso.copied = 0;
             iso.progress = Some(Box::new(move |n| {
                 crate::splash::progress(
-                    &format!("Copying the videos from the CD image... {}%", n * 100 / total),
+                    &format!(
+                        "Copying the videos from the CD image... {}%",
+                        n * 100 / total
+                    ),
                     n as f32 / total as f32,
                 )
             }));

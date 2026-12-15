@@ -95,6 +95,10 @@ struct Noted {
     camera: Option<Hist<Camera>>,
     /// by address: a player (`read_pose`), where it was
     objects: HashMap<u32, (bool, Hist<Pose>)>,
+    /// those to be put between the last two logic frames: address, a player, where it was, where
+    /// it is. (Of ~1000 objects in a level ~20 move: going through all of them at each picture
+    /// was 6 % of the game thread.)
+    moving: Vec<(u32, bool, Pose, Pose)>,
 }
 
 static NOTED: Mutex<Option<Noted>> = Mutex::new(None);
@@ -232,6 +236,7 @@ pub fn noted(frame: u64) {
     let mut n = NOTED.lock().unwrap();
     let old = n.take().unwrap_or_default();
     let all = objects();
+    let log = *FRAME_LOG;
     let objects: HashMap<u32, (bool, Hist<Pose>)> = all
         .into_iter()
         .filter_map(|(o, player)| {
@@ -243,9 +248,16 @@ pub fn noted(frame: u64) {
             ))
         })
         .collect();
+    let moving = objects
+        .iter()
+        .filter_map(|(&o, &(player, h))| Some((o, player, h.prev?, h.cur)))
+        // (`--frame-log` follows the turns of all of them)
+        .filter(|(_, _, prev, cur)| prev != cur || log)
+        .collect();
     *n = Some(Noted {
         camera: Some(Hist::note(old.camera.as_ref(), frame, read_camera())),
         objects,
+        moving,
     });
 }
 
@@ -394,24 +406,21 @@ pub fn place(alpha: Option<u32>) {
         write_camera(&c);
         *FRACTIONS.lock().unwrap() = fractions;
     }
-    for (&o, (player, h)) in &n.objects {
-        let Some(prev) = h.prev else {
-            continue;
-        };
-        if read_pose(o, *player) != Some(h.cur) {
+    for &(o, player, prev, cur) in &n.moving {
+        if read_pose(o, player) != Some(cur) {
             continue;
         }
-        let drawn = match mix_pose(&prev, &h.cur, alpha) {
+        let drawn = match mix_pose(&prev, &cur, alpha) {
             Some(p) => {
-                if p != h.cur {
+                if p != cur {
                     MIXED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 }
                 write_pose(o, &p);
                 p
             }
-            None => h.cur,
+            None => cur,
         };
-        note_turn(o, *player, h.cur.rot, drawn.rot);
+        note_turn(o, player, cur.rot, drawn.rot);
     }
     NOTED_N.fetch_add(n.objects.len() as u64, std::sync::atomic::Ordering::Relaxed);
 }
@@ -485,6 +494,10 @@ fn turn_between(a: &[i32; 4], b: &[i32; 4]) -> f64 {
 /// rotation last drawn, the largest step, all steps).
 type Steps = ([i32; 4], [i32; 4], f64, f64);
 
+/// `--frame-log`.
+static FRAME_LOG: std::sync::LazyLock<bool> =
+    std::sync::LazyLock::new(|| recomp::config::env("FRAME_LOG").is_some());
+
 /// By object; by group of objects and size of turn: largest steps, all steps, frames.
 static TURNS: Mutex<Option<(HashMap<u32, Steps>, HashMap<String, (f64, f64, u64)>)>> =
     Mutex::new(None);
@@ -492,9 +505,7 @@ static TURNS: Mutex<Option<(HashMap<u32, Steps>, HashMap<String, (f64, f64, u64)
 /// `--frame-log`: how evenly an object's rotation is drawn over a logic frame: its largest step
 /// from picture to picture against the whole turn (1 at 30 Hz, 1 / pictures a frame at best).
 fn note_turn(o: u32, player: bool, cur: Rot, drawn: Rot) {
-    static ON: std::sync::LazyLock<bool> =
-        std::sync::LazyLock::new(|| recomp::config::env("FRAME_LOG").is_some());
-    let (true, Rot::Quat(_, c), Rot::Quat(_, d)) = (*ON, cur, drawn) else {
+    let (true, Rot::Quat(_, c), Rot::Quat(_, d)) = (*FRAME_LOG, cur, drawn) else {
         return;
     };
     let mut t = TURNS.lock().unwrap();

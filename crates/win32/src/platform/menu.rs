@@ -380,7 +380,13 @@ fn usable(it: &Item) -> bool {
 
 /// The commands of submenu `h` and its submenus.
 fn commands(m: &Menus, h: u32, out: &mut Vec<(&'static str, u32)>, depth: usize) {
-    for it in m.items.get(&h).into_iter().flatten().filter(|it| usable(it)) {
+    for it in m
+        .items
+        .get(&h)
+        .into_iter()
+        .flatten()
+        .filter(|it| usable(it))
+    {
         if it.flags & MF_POPUP == 0 {
             out.push((intern(&label(&it.text)), it.id));
         } else if depth < 8 {

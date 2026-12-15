@@ -13,8 +13,7 @@
 
 use recomp::rt::{Cpu, ESP, call_original};
 use recomp::ver::Us;
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::cell::Cell;
 use win32::platform::mem;
 use win32::platform::setting::Setting;
 
@@ -25,7 +24,7 @@ pub const DRAW_POLYGON: Us = Us(0x44bff0);
 const VIEW_SIZE: Us = Us(0x4701f4);
 
 /// A corner of the polygon being drawn: Glide's x and y for it (whole) and its exact place.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 struct Corner {
     x: f32,
     y: f32,
@@ -33,7 +32,29 @@ struct Corner {
     dy: f32,
 }
 
-static CORNERS: Mutex<Vec<Corner>> = Mutex::new(Vec::new());
+// (of the thread drawing, the game's: a lock at each of ~2.5 million vertices a second cost)
+thread_local! {
+    /// the corners of the polygon being drawn, and how many
+    static CORNERS: Cell<([Corner; 4], usize)> = const {
+        Cell::new(([Corner { x: 0.0, y: 0.0, dx: 0.0, dy: 0.0 }; 4], 0))
+    };
+    /// how far the background's tiles are moved for the picture being drawn (Glide's units)
+    static BACKGROUND_SHIFT: Cell<Option<(f32, f32)>> = const { Cell::new(None) };
+    /// vertices drawn at their exact place, not, and outside the depth lists and the background
+    static DRAWN: Cell<[u64; 3]> = const { Cell::new([0; 3]) };
+}
+
+/// For `--frame-log`, since the last call: vertices of the depth lists at their exact place,
+/// those that were not, and all others.
+pub fn drawn() -> [u64; 3] {
+    DRAWN.take()
+}
+
+fn count(k: usize) {
+    let mut n = DRAWN.get();
+    n[k] += 1;
+    DRAWN.set(n);
+}
 
 /// Vertices at their exact place (off: the original's whole pixels); F10, Display.
 pub static SUBPIXEL: Setting = Setting::new("SubpixelGeometry", "SUBPIXEL", true);
@@ -47,12 +68,6 @@ pub fn option() -> win32::platform::options::Row {
         |on| SUBPIXEL.set(on),
     )
 }
-
-/// Vertices drawn at their exact place and not (`--frame-log`).
-pub static FINE: AtomicU64 = AtomicU64::new(0);
-pub static WHOLE: AtomicU64 = AtomicU64::new(0);
-/// Vertices drawn outside the depth lists and the background (--frame-log).
-pub static OTHER: AtomicU64 = AtomicU64::new(0);
 
 /// A corner's exact place on the 320x240 screen, from its record (None: not as projected).
 fn exact(r: u32, h: i32) -> Option<(f64, f64, i32, i32)> {
@@ -77,25 +92,26 @@ pub fn draw_polygon(c: &mut Cpu) {
     let h = crate::wide::projected_h();
     let top = (0xf0 - m.rd16(m.rd32(VIEW_SIZE.at()) + 4) as i32) >> 1;
     {
-        let mut corners = CORNERS.lock().unwrap();
-        corners.clear();
+        let (mut corners, mut n) = ([Corner::default(); 4], 0);
         for k in 0..if SUBPIXEL.get() { 4 } else { 0 } {
             let r = m.rd32(poly + 8 + 4 * k);
             if r < 0x10000 {
                 continue;
             }
             if let Some((ex, ey, sx, sy)) = exact(r, h) {
-                corners.push(Corner {
+                corners[n] = Corner {
                     x: (2 * sx) as f32,
                     y: (2 * (sy - top)) as f32,
                     dx: (2.0 * (ex - sx as f64)) as f32,
                     dy: (2.0 * (ey - sy as f64)) as f32,
-                });
+                };
+                n += 1;
             }
         }
+        CORNERS.set((corners, n));
     }
     call_original(c, DRAW_POLYGON.at());
-    CORNERS.lock().unwrap().clear();
+    CORNERS.set(Default::default());
 }
 
 /// The level's background (sky and far scenery, tiles scrolled by the camera's angles).
@@ -107,9 +123,6 @@ const VIEW_PTR: Us = Us(0x470950);
 /// The background's tilt offset (an angle the background adds to the camera's tilt).
 const BACKGROUND_TILT: Us = Us(0x5dc548);
 
-/// How far the background's tiles are moved for the picture being drawn (Glide's units).
-static BACKGROUND_SHIFT: Mutex<Option<(f32, f32)>> = Mutex::new(None);
-
 /// The background scrolls by whole pixels of the camera's whole angles: x = turn * width *
 /// tile / 4096 rounded, y = tilt * rows * tile / 2048 cut; the tiles at minus these. In a picture between frames the angles have fractions (`pictures::fractions`): it
 /// stepped while the 3D turned smoothly. Its tiles are moved by the rest of the exact scroll.
@@ -120,10 +133,9 @@ pub fn background(c: &mut Cpu) {
         .flatten();
     // the tiles (and the sky's fill below the horizon, 0x443a70) lie at minus the scroll;
     // Glide's units are twice the 320x240 pixels
-    *BACKGROUND_SHIFT.lock().unwrap() =
-        shift.map(|(dx, dy)| ((-2.0 * dx) as f32, (-2.0 * dy) as f32));
+    BACKGROUND_SHIFT.set(shift.map(|(dx, dy)| ((-2.0 * dx) as f32, (-2.0 * dy) as f32)));
     call_original(c, BACKGROUND.at());
-    *BACKGROUND_SHIFT.lock().unwrap() = None;
+    BACKGROUND_SHIFT.set(None);
 }
 
 /// The background's exact scroll minus the game's (x, y; 320x240 pixels).
@@ -158,7 +170,7 @@ fn background_rest() -> Option<(f64, f64)> {
 
 /// Glide's vertex: at the exact place if it is a corner of the polygon being drawn.
 pub fn vertex(x: f32, y: f32) -> Option<(f32, f32)> {
-    if let Some((dx, dy)) = *BACKGROUND_SHIFT.lock().unwrap() {
+    if let Some((dx, dy)) = BACKGROUND_SHIFT.get() {
         // (a vertex on the screen's edge stays: the sky's fill and a tile ending there would
         // leave a gap of a pixel along it)
         let edge = |v: f32, end: f32| v <= 0.0 || v >= end;
@@ -166,19 +178,20 @@ pub fn vertex(x: f32, y: f32) -> Option<(f32, f32)> {
         let dy = if edge(y, 480.0) { 0.0 } else { dy };
         return Some((x + dx, y + dy));
     }
-    let corners = CORNERS.lock().unwrap();
+    let (corners, n) = CORNERS.get();
+    let corners = &corners[..n];
     if corners.is_empty() {
-        OTHER.fetch_add(1, Ordering::Relaxed);
+        count(2);
         return None;
     }
     let found = corners.iter().find(|p| p.x == x && p.y == y);
     match found {
         Some(p) => {
-            FINE.fetch_add(1, Ordering::Relaxed);
+            count(0);
             Some((x + p.dx, y + p.dy))
         }
         None => {
-            WHOLE.fetch_add(1, Ordering::Relaxed);
+            count(1);
             None
         }
     }
