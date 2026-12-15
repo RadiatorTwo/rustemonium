@@ -107,7 +107,10 @@ const RATE: u32 = 30;
 /// The game's data (.data with its uninitialised part), put back after each picture.
 static STATICS: Statics = Statics {
     range: (0x46a000, 0x81b000),
-    left: &[],
+    // what the game believes Glide's colour combine and chroma key to be set to: Glide keeps
+    // what the picture set. Put back, the two disagree when the next picture draws other
+    // things last (Pandemonium 2: one picture with a black sky when the HUD had slid out)
+    left: &[(0x8140d8, 0x8140e0)],
 };
 
 static LOGIC: LazyLock<LogicClock> = LazyLock::new(|| LogicClock::new(RATE));

@@ -206,6 +206,10 @@ are in recomp_kit 8cdb619 (relocations of combined images, DLL seeds, 6 imports)
   logic frame: the wait is now before the picture, without the turn. After the game's pause
   (Glide opened again) a picture took heap blocks: the heap's bookkeeping is now kept and put
   back with the picture (`heap_keep`).
+- The game's notes of Glide's state (0x8140d8 colour combine, 0x8140dc chroma key) are left as
+  a picture between frames made them (`STATICS.left`, 2026-12-15): put back, they disagreed
+  with Glide itself. Found in part 2 (rustemonium2), where the sky was black for one picture
+  each time the HUD had slid out.
 - The player flickering between frames had five causes, found one after the other by measuring
   the player's place in the picture (GUIDE 8b point 12), not by looking: a jump threshold
   below the camera's normal step (the camera stayed at the newest frame, the player one frame
