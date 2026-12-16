@@ -219,7 +219,7 @@ are in recomp_kit 8cdb619 (relocations of combined images, DLL seeds, 6 imports)
   watch's system calls ~9 %. Unlimited on a busy computer a rare picture of 20-55 ms (once
   1.3 s): the game thread waits for a lock, probably the present thread's; not found.
 - For recomp_kit too (ask): `Turns`, `period_on`, `written_so_far`, `Textures`, `far`, `move_one`.
-  (In recomp_kit 226d54d: `hold_memory`, `filter_all`, `smooth.rs`.)
+  (In recomp_kit 226d54d: `hold_memory`, `filter_all`, `smooth.rs`. In bf2b878: `GlideExt::vertex` with the address.)
 
 ## Learned
 
