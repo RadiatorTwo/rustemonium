@@ -24,9 +24,24 @@ pub const DRAW_POLYGON: Us = Us(0x44bff0);
 /// middle.
 const VIEW_SIZE: Us = Us(0x4701f4);
 
-/// A corner of the polygon being drawn: Glide's x and y for it (whole) and its exact place.
+/// Where the drawer keeps the GrVertex of each corner, below its stack pointer at the call.
+const VERTICES: [u32; 4] = [0x10c, 0x58, 0xd0, 0x94];
+/// In the polygon's flags (+6): mirrored, 0x449d70 hands the drawer corners 1, 0, 3, 2.
+const MIRRORED: u16 = 4;
+
+/// The address of the GrVertex the drawer makes of the polygon's corner `k`.
+fn vertex_of(esp: u32, flags: u16, k: usize) -> u32 {
+    let k = if flags & MIRRORED != 0 { k ^ 1 } else { k };
+    esp.wrapping_sub(VERTICES[k])
+}
+
+/// A corner of the polygon being drawn: its GrVertex's address, Glide's x and y for it (whole)
+/// and its exact place. The address tells the corners apart: small polygons (the figures'
+/// shoes, the jester's cap) have corners at the same whole pixel, and both at the exact place
+/// of one of them left a gap to the next polygon.
 #[derive(Clone, Copy, Default)]
 struct Corner {
+    v: u32,
     x: f32,
     y: f32,
     dx: f32,
@@ -37,7 +52,7 @@ struct Corner {
 thread_local! {
     /// the corners of the polygon being drawn, and how many
     static CORNERS: Cell<([Corner; 4], usize)> = const {
-        Cell::new(([Corner { x: 0.0, y: 0.0, dx: 0.0, dy: 0.0 }; 4], 0))
+        Cell::new(([Corner { v: 0, x: 0.0, y: 0.0, dx: 0.0, dy: 0.0 }; 4], 0))
     };
     /// how far the background's tiles are moved for the picture being drawn (Glide's units)
     static BACKGROUND_SHIFT: Cell<Option<(f32, f32)>> = const { Cell::new(None) };
@@ -90,6 +105,7 @@ fn exact(r: u32, h: i32) -> Option<(f64, f64, i32, i32)> {
 pub fn draw_polygon(c: &mut Cpu) {
     let m = mem();
     let poly = m.rd32(c.r[ESP] + 4);
+    let flags = m.rd16(poly + 6);
     let h = crate::wide::projected_h();
     let top = (0xf0 - m.rd16(m.rd32(VIEW_SIZE.at()) + 4) as i32) >> 1;
     {
@@ -101,6 +117,7 @@ pub fn draw_polygon(c: &mut Cpu) {
             }
             if let Some((ex, ey, sx, sy)) = exact(r, h) {
                 corners[n] = Corner {
+                    v: vertex_of(c.r[ESP], flags, k as usize),
                     x: (2 * sx) as f32,
                     y: (2 * (sy - top)) as f32,
                     dx: (2.0 * (ex - sx as f64)) as f32,
@@ -179,8 +196,8 @@ fn background_rest() -> Option<(f64, f64)> {
     Some((xe - x as f64, ye - y as f64))
 }
 
-/// Glide's vertex: at the exact place if it is a corner of the polygon being drawn.
-pub fn vertex(x: f32, y: f32) -> Option<(f32, f32)> {
+/// Glide's vertex (at `v`): at the exact place if it is a corner of the polygon being drawn.
+pub fn vertex(v: u32, x: f32, y: f32) -> Option<(f32, f32)> {
     if let Some((dx, dy)) = BACKGROUND_SHIFT.get() {
         // (a vertex on the screen's edge stays: the sky's fill and a tile ending there would
         // leave a gap of a pixel along it)
@@ -195,7 +212,7 @@ pub fn vertex(x: f32, y: f32) -> Option<(f32, f32)> {
         count(2);
         return None;
     }
-    let found = corners.iter().find(|p| p.x == x && p.y == y);
+    let found = corners.iter().find(|p| p.v == v && p.x == x && p.y == y);
     match found {
         Some(p) => {
             count(0);
@@ -205,5 +222,43 @@ pub fn vertex(x: f32, y: f32) -> Option<(f32, f32)> {
             count(1);
             None
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn corner(v: u32, dx: f32) -> Corner {
+        Corner {
+            v,
+            x: 520.0,
+            y: 242.0,
+            dx,
+            dy: 0.0,
+        }
+    }
+
+    /// Two corners at the same whole pixel each get their own exact place.
+    #[test]
+    fn corners_at_one_pixel_stay_apart() {
+        let esp = 0x3f_fcb0;
+        let v = [0, 1].map(|k| vertex_of(esp, 0, k));
+        let mut corners = [Corner::default(); 4];
+        corners[0] = corner(v[0], 0.25);
+        corners[1] = corner(v[1], 1.5);
+        CORNERS.set((corners, 2));
+        assert_eq!(vertex(v[0], 520.0, 242.0), Some((520.25, 242.0)));
+        assert_eq!(vertex(v[1], 520.0, 242.0), Some((521.5, 242.0)));
+        CORNERS.set(Default::default());
+    }
+
+    /// A mirrored polygon's corners reach the drawer swapped in pairs (0x449d70).
+    #[test]
+    fn mirrored_polygons_swap_their_corners() {
+        let esp = 0x3f_fcb0;
+        let order = |flags| [0, 1, 2, 3].map(|k| vertex_of(esp, flags, k));
+        let [a, b, c, d] = order(0x13);
+        assert_eq!(order(0x15 | MIRRORED), [b, a, d, c]);
     }
 }

@@ -238,8 +238,8 @@ impl win32::GlideExt for Glide {
         true
     }
 
-    fn vertex(&self, x: f32, y: f32, _oow: f32) -> Option<(f32, f32)> {
-        subpixel::vertex(x, y)
+    fn vertex(&self, v: u32, x: f32, y: f32, _oow: f32) -> Option<(f32, f32)> {
+        subpixel::vertex(v, x, y)
     }
 }
 

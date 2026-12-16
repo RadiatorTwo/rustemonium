@@ -180,6 +180,15 @@ are in recomp_kit 8cdb619 (relocations of combined images, DLL seeds, 6 imports)
       written to its stack before it had the turn (`guest_call`). Checked: with ReadFile slowed
       the old build failed 17 of 18 times, the fixed one never in 0x45b070/0x45aa70; the final
       build 80 of 80 starts, eight at a time
+- [x] gaps in the figures with sub-pixel geometry (2026-12-16; seen in the main menu: Nikki's
+      shoes, the jester's cap): two corners of a small polygon at the same whole pixel both got
+      the exact place of the first. Now a corner is known by its GrVertex's address
+      (`GlideExt::vertex` gets it), with the swap 0x449d70 makes for mirrored polygons (flag 4
+      at +6). Checked: the menu's figures in several poses against the old build and
+      `--subpixel=0`, the map and Skull Fortress; every vertex of the depth lists at its exact
+      place (`--frame-log`: whole 0). Left as they are: the slits between rigid parts of the
+      body (Nikki's chin and neck, shirt and belt), in the game's models, also with
+      `--subpixel=0`
 - [ ] release (tag `v*`)
 
 ## Open

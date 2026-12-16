@@ -63,7 +63,7 @@
 0x443150 menu_background  the main menu's background, a 320x240 picture copied doubled into the LFB (0x44bc20: grLfbLock, the copy, grLfbUnlock) every frame
 0x440c90 level_draw  background (0x422900 or 0x443a70), the depth lists (draw_lists), the HUD (0x44a720), present (0x453b10)
 0x449d20 draw_lists  draws the 1024 depth lists, far to near (each with 0x449d70; Glide: 0x44bff0)
-0x449d70 draw_poly  a polygon of a depth list (the chain at +0x28 first): its corners' records at +8, +0xc, +0x10, +0x14 (sx, sy as i16, then camera-space x, y, z times 32 at +4, +8, +0xc), copied to 0x8141a0..0x8141bc, then 0x44bff0 (Glide), 0x406890 or 0x444ea0
+0x449d70 draw_poly  a polygon of a depth list (the chain at +0x28 first): its corners' records at +8, +0xc, +0x10, +0x14 (sx, sy as i16, then camera-space x, y, z times 32 at +4, +8, +0xc), copied to 0x8141a0..0x8141bc (mirrored, flag 4 at +6: corners 1, 0, 3, 2), then 0x44bff0 (Glide), 0x406890 or 0x444ea0
 0x44bff0 glide_poly  draws a depth list's polygon with Glide: x = 2 sx, y = 2 (sy - (240 - [[0x4701f4]+4]) / 2), whole pixels (subpixel.rs gives Glide the exact places)
 0x422900 background  the level's background: tiles [level+0x7c] (+0x18 width, +0x1a rows, +0x1c map, +0x20 tile size, +0x24 pictures) scrolled by the view's turn (x = -turn * width * tile / 4096) and tilt ([view+0x28] + 0x5dc548, y = tilt * 40 or 80 rows * tile / 2048); the sky's fill 0x443a70 below the horizon, each tile by 0x444c60 (0x43f160, Glide 0x44b800)
 0x443a70 sky_fill  fills the view below the horizon line (argument) with the level's colour ([level+0x84])
