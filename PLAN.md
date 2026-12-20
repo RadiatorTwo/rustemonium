@@ -229,9 +229,9 @@ are in recomp_kit 8cdb619 (relocations of combined images, DLL seeds, 6 imports)
   0x44fe90: candidates for Rust, GUIDE 8a point 4), `rt_string` (scas/cmps) ~5 %, the write
   watch's system calls ~9 %. Unlimited on a busy computer a rare picture of 20-55 ms (once
   1.3 s): the game thread waits for a lock, probably the present thread's; not found.
-- For recomp_kit too (ask): `Turns`, `period_on`, `written_so_far`, `Textures`, `far`, `move_one`,
-  the setup from a CD drive (`cdrom.rs`, `setup::install_disc`/`found_disc`, the launcher's drives).
-  (In recomp_kit 226d54d: `hold_memory`, `filter_all`, `smooth.rs`. In bf2b878: `GlideExt::vertex` with the address.)
+- For recomp_kit too (ask): `Turns`, `period_on`, `written_so_far`, `Textures`, `far`, `move_one`.
+  (In recomp_kit 226d54d: `hold_memory`, `filter_all`, `smooth.rs`. In bf2b878: `GlideExt::vertex`
+  with the address. In 5702e51: the setup from a CD drive, `cdrom.rs`.)
 
 ## Learned
 
