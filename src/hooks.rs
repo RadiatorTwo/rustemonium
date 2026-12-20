@@ -54,7 +54,10 @@ pub fn all() -> Vec<(u32, Hook)> {
         (wide::HUD_TEXT, wide::hud_text),
         (wide::HUD_PICTURE, wide::hud_picture),
     ];
-    table.iter().map(|&(a, h)| (a.at(), h)).collect()
+    let mut all: Vec<(u32, Hook)> = table.iter().map(|&(a, h)| (a.at(), h)).collect();
+    // XANLIB.DLL's, at its own base (not mapped by version)
+    all.push((crate::video::DRAW_FRAME, crate::video::draw_frame));
+    all
 }
 
 /// The start dialog "Pandemonium Direct Draw Configuration" (template 0x3f8): windowed or full

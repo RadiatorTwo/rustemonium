@@ -33,8 +33,9 @@ are in recomp_kit 8cdb619 (relocations of combined images, DLL seeds, 6 imports)
       Fortress), in the level walking, jumping, treasure counted (first minute only)
 - [x] sound, music, videos (2026-12-14, checked by playing: DirectSound, CD audio through
       MCI, the Xan videos; their black lines in between see Open)
-- [ ] passwords (the game has no saving, only passwords: main menu Password, the pause's
-      Password > Display shows the current one): a password entered starts its level
+- [x] passwords (the game has no saving, only passwords: main menu Password, the pause's
+      Password > Display shows the current one): a password entered starts its level.
+      Checked by the user by playing (confirmed 2026-12-20; do not list it as open again)
 - [ ] the whole game played through
 
 ## 4. Port
@@ -201,12 +202,16 @@ are in recomp_kit 8cdb619 (relocations of combined images, DLL seeds, 6 imports)
       place (`--frame-log`: whole 0). Left as they are: the slits between rigid parts of the
       body (Nikki's chin and neck, shirt and belt), in the game's models, also with
       `--subpixel=0`
+- [x] the Xan videos without black lines (2026-12-20): XANLIB's DrawFrameXD (0x90002e60) with
+      flag 2 doubles the 320x240 video's pixels across and writes only every other line of the
+      640x480 frame buffer (the original's black lines between). After it, `video.rs` scales
+      the video's own pixels up again bilinearly (centred) over every line and pixel. Checked:
+      the intros, every picture from 2.5 s and pictures to 36 s by screenshot; the odd lines
+      now as bright as the even ones (0.998..1.002, before 0)
 - [ ] release (tag `v*`)
 
 ## Open
 
-- Xan videos are drawn every other line (black lines between, as the original did): double
-  the lines or interpolate them (better than the original).
 - The game's default keys (table 0x472140, no `KbdControls` in the registry): A/S left/right,
   Space jump, Ctrl fire, Z special, X switch player, PgUp/X up/down, Enter, F1, NumLock, Esc.
   No arrow keys. Decided 2026-12-13: keep the original keys for now. Options > Keyboard

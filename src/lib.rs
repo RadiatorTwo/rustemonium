@@ -6,6 +6,7 @@ pub mod hooks;
 pub mod pad;
 pub mod pictures;
 pub mod subpixel;
+pub mod video;
 pub mod wide;
 
 use recomp::smc::SmcSpec;

@@ -25,7 +25,12 @@
 0x40b940 pause_to_menu  closes Glide, shows the window's menu bar (Game, Options, Password) and waits (pause_wait) until Resume; Escape in the game. The menu (template 104) by WM_COMMAND: 0x9c49 Resume, 0x9c4a New Game, 0x9c41 Exit (asks), 0x9c42 Sound and Music, 0x9c44 Keyboard, 0x9c45 Joystick, 0x9c48 Performance, 0x9c4b Display (the password); after each 0x40b730 (SetMenu 0) and the game goes on
 0x40b7d0 pause_menu_bar  WM_USER: LoadMenuA(104), EnableMenuItem, SetMenu: the menu bar of the pause
 0x40b730 menu_bar_off  SetMenu(window, 0) and the window repainted
-0x43b150 play_video  plays a video (the intros); stops at any key down (the window procedure sets 0x816188)
+0x43b150 play_video  plays a video (the intros); stops at any key down (the window procedure sets 0x816188). With Glide ([0x813b78] 1): 0x47143c = 1, the frame buffer locked once (0x44cc70, pointer at 0x813bb8), then 0x43ae40 plays
+0x43ad30 video_frame  one picture of a video (thiscall, the movie): DecompressXD, then DrawFrameXD(decoder [movie+0xc4], 0x813bb8, stride [0x814100], flags 6 with Glide / 4 without), then 0x43ad00 (shown, frame buffer locked again)
+0x43ad00 video_show  the picture shown (0x452b70, 0x453b10), with Glide grLfbUnlock and grLfbLock again
+0x44cc70 lfb_lock  grLfbLock(write, back buffer, 565): the pointer (returned, 0x814088), the stride in pixels at 0x814100 and 0x8140e4
+0x44ccd0 lfb_unlock  grLfbUnlock(write, back buffer)
+0x90002e60 DrawFrameXD  XANLIB.DLL (base 0x90000000): DrawFrameXD(decoder, destination, stride, flags); flags 1 clear the decoder's buffer, 2 twice as large (pixels doubled across, only every other line written), 4 the stride given (pixels), 8 bottom up; decoder +0x0c width, +0x10 height (320x240), +0x18 the pixel format (2..5)
 0x438f50 joystick_dialog_command  Joystick Setup's WM_COMMAND: OK reads its fields 0x3fe Fire, 0x400 Jump, 0x3ff Special (message 0x401: the button's bit) into joystick_table; Defaults (0x409) puts 1, 4, 8
 0x437e10 joystick_load  JoyControls (4 bytes) from the registry into joystick_table: Fire, Jump, Switch, Special
 0x437e70 joystick_save  joystick_table to JoyControls
