@@ -39,7 +39,18 @@ are in recomp_kit 8cdb619 (relocations of combined images, DLL seeds, 6 imports)
 
 ## 4. Port
 
-- [ ] setup from the CD or a CD image (`required`, `video_marker`)
+- [x] setup from the CD or a CD image (2026-12-20): an image (.cue/.bin, .iso, .img, .mdf) next
+      to the program or in game_files, or chosen in the launcher (Install); the game's CD in a
+      drive, found at a start or in the launcher ("CD in D:\", or "Drive": a drive or a folder
+      with a copied CD). The files of `required` are copied (`setup::from_folder`, the EXE
+      last, an interrupted install goes on), the music from the image's audio tracks or read
+      raw from the drive (crates/win32 `cdrom.rs`: Windows IOCTL_CDROM_READ_TOC/RAW_READ, Linux
+      CDROMREADTOCENTRY/READAUDIO; `music::from_disc`, a track to the next one's start as a CD
+      player plays it). Checked: a start in an empty folder with only the .cue/.bin (game, 31
+      tracks of music, main menu); the data track as an ISO mounted as drive G: (found, every
+      file the same as the reference install, the TOC read, main menu); the music from a disc
+      made of the image's tracks the same as from the image (`music::tests::disc_as_image`).
+      Not checked: a real CD drive (none here), Linux, the launcher's buttons clicked
 - [x] settings menu (F10, also the launcher's tab "Display"): fullscreen, resolution,
       anti-aliasing, textures, frame rate display. Checked in the main menu, in a level and
       in the game's pause; resolution and fullscreen switched while a level runs
@@ -218,7 +229,8 @@ are in recomp_kit 8cdb619 (relocations of combined images, DLL seeds, 6 imports)
   0x44fe90: candidates for Rust, GUIDE 8a point 4), `rt_string` (scas/cmps) ~5 %, the write
   watch's system calls ~9 %. Unlimited on a busy computer a rare picture of 20-55 ms (once
   1.3 s): the game thread waits for a lock, probably the present thread's; not found.
-- For recomp_kit too (ask): `Turns`, `period_on`, `written_so_far`, `Textures`, `far`, `move_one`.
+- For recomp_kit too (ask): `Turns`, `period_on`, `written_so_far`, `Textures`, `far`, `move_one`,
+  the setup from a CD drive (`cdrom.rs`, `setup::install_disc`/`found_disc`, the launcher's drives).
   (In recomp_kit 226d54d: `hold_memory`, `filter_all`, `smooth.rs`. In bf2b878: `GlideExt::vertex` with the address.)
 
 ## Learned

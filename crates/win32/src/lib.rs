@@ -5,6 +5,7 @@
 //!
 //! A game crate describes itself with `game::Game` and calls `run`.
 
+pub mod cdrom;
 pub mod game;
 pub mod iscab;
 pub mod iso;
