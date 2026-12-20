@@ -134,8 +134,9 @@ are in recomp_kit 8cdb619 (relocations of combined images, DLL seeds, 6 imports)
       sparkles, the title in bouncing gold letters with an orange edge, the tab's plate violet
       in a gold frame with gems, tabs and buttons magenta plaques in gold frames, pale gold
       letters with a dark shadow; the window's icon a gold "!". Checked (screenshots): the tabs
-      Game, Display (an open list too) and Saves. Not seen: the restore question (needs an
-      installed game with a backup)
+      Game, Display (an open list too) and Saves. Saves taken out (2026-12-20, `Launcher::saves`
+      false): the game keeps no saves, only passwords; nothing to back up (screenshot: Game and
+      Display only)
 - [x] gamepad (2026-12-14, `src/pad.rs`): the game reads one winmm joystick (0x441c50: X/Y
       beyond half way, buttons 1..4 through its joystick table 0x4721a0 to Fire, Switch player,
       Jump, Special); every pad is that joystick (`pads_as_one`, one player). The D-pad moves as

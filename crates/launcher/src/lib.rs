@@ -45,6 +45,9 @@ pub struct Launcher {
     pub icon: Option<egui::IconData>,
     /// the game's own tabs, after the launcher's
     pub tabs: Vec<Tab>,
+    /// the Saves tab (backups of the game folder's saves and settings); off for a game that
+    /// keeps nothing worth a backup (Pandemonium!: passwords, no saves)
+    pub saves: bool,
 }
 
 impl Launcher {
@@ -56,6 +59,7 @@ impl Launcher {
             version: "",
             icon: None,
             tabs: Vec::new(),
+            saves: true,
         }
     }
 }
@@ -326,7 +330,9 @@ impl App {
     fn titles(&self) -> Vec<&'static str> {
         let mut v = vec!["Game"];
         v.extend(self.pages.iter().map(|p| p.title));
-        v.push("Saves");
+        if self.l.saves {
+            v.push("Saves");
+        }
         v.extend(self.l.tabs.iter().map(|t| t.title));
         v
     }
@@ -563,13 +569,15 @@ impl eframe::App for App {
                 self.l.look.panel(ui.painter(), rect);
                 ui.scope_builder(egui::UiBuilder::new().max_rect(rect.shrink2(vec2(20.0, 14.0))), |ui| {
                     let pages = self.pages.len();
+                    // the game's own tabs start after the Saves tab, when there is one
+                    let own = pages + 1 + self.l.saves as usize;
                     match self.tab {
                         0 => self.game_tab(ui),
                         k if k <= pages => self.page_tab(ui, k - 1),
-                        k if k == pages + 1 => self.saves_tab(ui),
+                        k if k < own => self.saves_tab(ui),
                         k => {
                             let look = &*self.l.look;
-                            if let Some(t) = self.l.tabs.get_mut(k - pages - 2)
+                            if let Some(t) = self.l.tabs.get_mut(k - own)
                                 && let Some(text) = (t.ui)(ui, look)
                             {
                                 self.status = Status { text, error: false };
