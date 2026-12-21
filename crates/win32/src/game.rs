@@ -17,6 +17,8 @@ use std::sync::OnceLock;
 pub struct Identity {
     /// shown in the window's and the splash's title: "Future Cop: L.A.P.D."
     pub title: &'static str,
+    /// the port's version, for the log ("system:" lines): `env!("CARGO_PKG_VERSION")`
+    pub version: &'static str,
     /// the EXE's file name: "FCopLAPD.exe"
     pub exe: &'static str,
     /// the known versions of the EXE (SHA-256, map); the first is the reference version
@@ -195,7 +197,8 @@ pub trait Game: Sync {
 
     /// The axes winmm joystick `n` (pad n) reports to joyGetPosEx: X Y Z R U V, -1...1, 0 the
     /// centre. Default `dinput::joystick_axes`: left stick X/Y, triggers on Z, right stick R/U
-    /// (POD: the triggers as gas and brake on Y).
+    /// (POD: the triggers as gas and brake on Y). `Pad::stick` is raw: a game's own axes take
+    /// the dead zone off with `dinput::out_of_dead_zone`.
     fn joystick_axes(&self, _n: u32, pad: &crate::platform::dinput::Pad) -> [f32; 6] {
         crate::platform::dinput::joystick_axes(pad)
     }
@@ -250,6 +253,12 @@ pub trait Game: Sync {
         "F12"
     }
 
+    /// Where the game is now, for the log's speed lines ("perf:", every 10 s): "level",
+    /// "menu"...; "" unknown. Asked at every picture: keep it cheap.
+    fn place(&self) -> &'static str {
+        ""
+    }
+
     /// Pictures of the pad's controls for binding rows (`options::pad_names`): PNG atlases,
     /// Xbox then PlayStation, RGBA 512 x 640, 4 x 5 cells of 128 x 128 in rows: A/cross,
     /// B/circle, X/square, Y/triangle; LB, RB, LT, RT; D-pad up, down, left, right; left stick,
@@ -269,6 +278,10 @@ pub trait Game: Sync {
     fn options_key(&self) -> &'static str {
         "F10"
     }
+
+    /// A Direct3D picture is finished and about to be shown (Flip): a port that paces its
+    /// pictures waits here, as a Glide game in `GlideExt::before_shown`.
+    fn before_flip(&self) {}
 
     /// Debug commands by name in `--input` ("30000:win") and on Shift+F<n>.
     fn cheats(&self) -> &'static [Cheat] {
@@ -393,6 +406,14 @@ pub trait GlideExt: Sync {
     /// showing, a picture that took longer to draw came late: Recoil's moving tank lagged
     /// behind on every logic frame's picture and jumped ahead on the next).
     fn before_shown(&self) {}
+    /// The depth buffer may be read a picture late (`grLfbLock` of the depth buffer,
+    /// `glide::depth_at`): the read goes into a pixel buffer and is taken a picture later,
+    /// without waiting for the GPU (a fifth of a race in Motorhead, which reads it to see
+    /// whether its lights are hidden). Only where a picture late is not seen: never for what
+    /// the game's logic decides by it.
+    fn late_depth(&self) -> bool {
+        false
+    }
     /// A vertex's place on the screen (its address, x, y as the game gave them, its oow): a better one, or
     /// None to keep it. A game that rounds its vertices to whole pixels gives them back with
     /// their fraction here (rust_pod_gold `subpixel.rs`), so its polygons no longer wobble.

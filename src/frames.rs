@@ -17,8 +17,9 @@
 //! the game between its last two logic frames (`pictures.rs`), a frame late.
 //!
 //! Pacing: a picture is shown no sooner than the frame limit allows (`frame_limit::pace`), with
-//! vsync at the display's refreshes and at least as long apart as a picture costs; the wait for
-//! it is before the picture, with the turn handed to the game's other threads.
+//! vsync each at a refresh of the display (`vblank.rs`), at least as long apart as a picture
+//! costs, and drawn for that refresh's time (`Pacer::next_shown`); the wait for it is before
+//! the picture (`Pacer::next_swap`), with the turn handed to the game's other threads.
 //!
 //! The demo (a level playing by itself when the main menu waits, 0x45a210) runs level frames
 //! the same way, its wait `WAIT_UNTIL`. The main menu (its own loop at 30 frames a second,
@@ -141,6 +142,19 @@ fn in_loop() -> bool {
     LAST.lock()
         .unwrap()
         .is_some_and(|t| t.elapsed() < Duration::from_millis(250))
+}
+
+/// Where the game is, for the log's speed lines (`Game::place`).
+pub fn place() -> &'static str {
+    if crate::pad::video_playing() {
+        "video"
+    } else if MENU_PICTURE.load(Ordering::Relaxed) {
+        "main menu"
+    } else if in_picture() {
+        "level or map"
+    } else {
+        ""
+    }
 }
 
 /// A picture between logic frames is being drawn.
@@ -290,7 +304,7 @@ fn wait(c: &mut Cpu, kind: Loop) {
         // the picture the turn is held (`hold_turn`), and the game's other threads (its timer)
         // waited through all pictures and ran late in the logic frame (40 ms ones)
         // (also without a wait, unlimited: the threads waiting for the turn go first)
-        let start = PACER.next_shown().checked_sub(lead());
+        let start = PACER.next_swap().checked_sub(lead());
         without_turn(|| {
             if let Some(start) = start {
                 tween::sleep_until(start)
@@ -362,10 +376,11 @@ fn picture(c: &mut Cpu) {
             m.wr32(a, NOOP.at());
         }
     }
+    let shown = PACER.next_shown();
     let alpha = if no_tween() {
         None
     } else {
-        LOGIC.alpha(PACER.next_shown())
+        LOGIC.alpha(shown)
     };
     crate::pictures::place(alpha);
     let placed = logging().then(crate::pictures::sample);
@@ -375,7 +390,7 @@ fn picture(c: &mut Cpu) {
     hold_turn(false);
     PICTURE.store(false, Ordering::Relaxed);
     if let Some(placed) = placed {
-        picture_log(alpha, &placed);
+        picture_log(shown, alpha, &placed);
     }
     // blocks the picture took or gave back (Glide opened again after the game's pause): as
     // they were
@@ -411,10 +426,11 @@ fn menu_picture(c: &mut Cpu) {
         .collect();
     let t1 = Instant::now();
     win32::platform::heap_keep(true);
+    let shown = PACER.next_shown();
     let alpha = if no_tween() {
         None
     } else {
-        LOGIC.alpha(PACER.next_shown())
+        LOGIC.alpha(shown)
     };
     *MENU_ALPHA.lock().unwrap() = alpha;
     MENU_CALL.store(0, Ordering::Relaxed);
@@ -426,7 +442,7 @@ fn menu_picture(c: &mut Cpu) {
     MENU_PICTURE.store(false, Ordering::Relaxed);
     PICTURE.store(false, Ordering::Relaxed);
     if logging() {
-        picture_log(alpha, "menu");
+        picture_log(shown, alpha, "menu");
     }
     if win32::platform::heap_keep(false) && recomp::config::env("FRAME_LOG").is_some() {
         eprintln!("frames: a menu picture changed the heap's blocks (put back)");
@@ -502,8 +518,8 @@ fn lead() -> Duration {
     Duration::from_nanos(PICTURE_COST.load(Ordering::Relaxed)).mul_f64(1.25)
 }
 
-/// The shortest time between two pictures the computer keeps to with vsync: `lead`. On a display faster than that a picture every refresh came out as one now every
-/// refresh, now every second (480 Hz, pictures of 2.3 ms): with vsync the pictures now come
+/// The shortest time between two pictures the computer keeps to with vsync: `lead`. On a display
+/// faster than that a picture every refresh came out as one now every refresh, now every second (480 Hz, pictures of 2.3 ms): with vsync the pictures now come
 /// every n refreshes, steadily (GUIDE 8b, point 14).
 fn shortest() -> Duration {
     // (without vsync there are no refreshes to keep to: kept to it there, a fifth of the pictures
@@ -517,7 +533,7 @@ fn shortest() -> Duration {
 
 /// The time between two pictures the settings ask for (zero: unlimited).
 fn period() -> Duration {
-    frame_limit::period(shortest()).0
+    frame_limit::period(shortest())
 }
 
 /// At each buffer swap: the pictures' pace (vsync and the frame limit of the settings menu).
@@ -533,26 +549,26 @@ pub fn before_shown() {
     PACED.fetch_add(t.elapsed().as_nanos() as u64, Ordering::Relaxed);
 }
 
-/// `--picture-log=file`: for each picture the time it is shown (ms since the start), the logic
-/// frame, alpha, the places set for it (`pictures::sample`) and those the renderer used
-/// (`pictures::sample_drawn`): uneven steps are a stutter.
-static PICTURE_LOG: LazyLock<Option<Mutex<std::fs::File>>> = LazyLock::new(|| {
-    let path = recomp::config::env("PICTURE_LOG")?;
+/// `--places-log=file` (`--picture-log` is the framework's, `picture_log.rs`): for each picture
+/// the time it is shown (ms since the start), the logic frame, alpha, the places
+/// set for it (`pictures::sample`) and those the renderer used (`pictures::sample_drawn`):
+/// uneven steps are a stutter.
+static PLACES_LOG: LazyLock<Option<Mutex<std::fs::File>>> = LazyLock::new(|| {
+    let path = recomp::config::env("PLACES_LOG")?;
     std::fs::File::create(path).ok().map(Mutex::new)
 });
 
 fn logging() -> bool {
-    PICTURE_LOG.is_some()
+    PLACES_LOG.is_some()
 }
 
-fn picture_log(alpha: Option<u32>, placed: &str) {
+fn picture_log(shown: Instant, alpha: Option<u32>, placed: &str) {
     use std::io::Write;
-    let Some(f) = PICTURE_LOG.as_ref() else {
+    let Some(f) = PLACES_LOG.as_ref() else {
         return;
     };
-    let shown = PACER
-        .next_shown()
-        .saturating_duration_since(win32::platform::kernel32::start_time());
+    // (`shown` as the picture was drawn for it: after its swap the pacer has the next one's)
+    let shown = shown.saturating_duration_since(win32::platform::kernel32::start_time());
     let _ = writeln!(
         f.lock().unwrap(),
         "{:.3} {} {} {} {}",

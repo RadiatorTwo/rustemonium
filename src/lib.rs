@@ -26,6 +26,7 @@ static VERSIONS: [Version; 1] = [Version {
 
 static ID: Identity = Identity {
     title: "Pandemonium!",
+    version: env!("CARGO_PKG_VERSION"),
     exe: "PANDY3.EXE",
     versions: &VERSIONS,
     // where the original installer put the game (GetModuleFileName answers with it): its
@@ -187,6 +188,10 @@ impl Game for MyGame {
 
     fn video_playing(&self) -> bool {
         pad::video_playing()
+    }
+
+    fn place(&self) -> &'static str {
+        frames::place()
     }
 
     fn pads_as_one(&self) -> bool {

@@ -51,8 +51,9 @@ boundaries (`data/functions.json`) and our notes by address (`data/symbols.txt`)
   screenshots (`{t}` the time, `{n}` a number; `--shot-every=0` every picture shown,
   `--shot-from=ms` from then on: motion picture by picture), `--input=@file.txt` or
   `--input="5000:click@320,240 8000:Enter"` scripted input (`S*3000` holds S 3 s; from
-  PowerShell's Start-Process use the file), `--picture-log=file` and `--frame-log` the
-  pictures between frames, `--record=file.txt`
+  PowerShell's Start-Process use the file), `--picture-log=file` each picture's time, wait
+  and draws, `--places-log=file` what the pictures between frames show and when,
+  `--frame-log` their cost, `--record=file.txt`
   records input, `--no-video`, `--window=1280x960`, `--count=file` calls per function. The
   EXE's path, if given, is the first argument that is not an option.
 

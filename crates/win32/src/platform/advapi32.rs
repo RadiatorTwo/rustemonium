@@ -10,7 +10,11 @@
 use super::{Import, arg, cstr, game_dir, log, mem, put_cstr};
 use recomp::rt::Cpu;
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::sync::Mutex;
+
+/// The registry's file in the game folder.
+const FILE: &str = "registry.txt";
 
 const OK: u32 = 0;
 const NOT_FOUND: u32 = 2;
@@ -29,6 +33,8 @@ struct Registry {
     keys: BTreeMap<String, BTreeMap<String, (u32, Vec<u8>)>>,
     open: BTreeMap<u32, String>,
     next: u32,
+    /// values set since the file was written
+    changed: bool,
 }
 
 static REG: Mutex<Registry> = Mutex::new(Registry {
@@ -36,6 +42,7 @@ static REG: Mutex<Registry> = Mutex::new(Registry {
     keys: BTreeMap::new(),
     open: BTreeMap::new(),
     next: 0x1000,
+    changed: false,
 });
 
 fn reg() -> std::sync::MutexGuard<'static, Registry> {
@@ -57,6 +64,16 @@ fn unhex(s: &str) -> Vec<u8> {
         .collect()
 }
 
+/// A line's name and value, as written (`name = value`): spaces belonging to them are kept
+/// (Pandemonium 2 saves its games as "Game1 ", with a space: cut off, they were not found again
+/// after a restart). Written by hand without spaces around the `=` too.
+fn name_and_value(line: &str) -> Option<(&str, &str)> {
+    line.split_once(" = ").or_else(|| {
+        line.split_once('=')
+            .map(|(name, v)| (name.trim(), v.trim()))
+    })
+}
+
 impl Registry {
     fn load(&mut self) {
         // what the installer wrote into the game's key (Future Cop: the renderer, Glide)
@@ -64,42 +81,51 @@ impl Registry {
         for (name, v) in crate::game::id().registry_seed {
             k.insert(name.to_string(), (REG_SZ, format!("{v}\0").into_bytes()));
         }
-        if let Ok(text) = std::fs::read_to_string(game_dir().join("registry.txt")) {
-            let mut cur = None;
-            for line in text.lines().map(str::trim) {
-                if let Some(p) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
-                    self.key_mut(p);
-                    cur = Some(p.to_string());
-                } else if let (Some(k), Some((name, v))) = (&cur, line.split_once('=')) {
-                    let (name, v) = (name.trim(), v.trim());
-                    let val = if let Some(d) = v.strip_prefix("dword:") {
-                        (
-                            REG_DWORD,
-                            u32::from_str_radix(d, 16)
-                                .unwrap_or(0)
-                                .to_le_bytes()
-                                .to_vec(),
-                        )
-                    } else if let Some(s) = v.strip_prefix("sz:") {
-                        let mut b: Vec<u8> = s.chars().map(|c| c as u8).collect();
-                        b.push(0);
-                        (REG_SZ, b)
-                    } else if let Some((t, d)) = v
-                        .split_once(":")
-                        .and_then(|(t, d)| Some((t.strip_prefix("hex")?, d)))
-                    {
-                        (t.trim_matches(['(', ')']).parse().unwrap_or(3), unhex(d))
-                    } else {
-                        continue;
-                    };
-                    let k = k.clone();
-                    self.key_mut(&k).insert(name.to_string(), val);
-                }
+        if let Ok(text) = std::fs::read_to_string(game_dir().join(FILE)) {
+            self.read(&text);
+        }
+    }
+
+    /// The keys and values written in `text` (`Registry::text`).
+    fn read(&mut self, text: &str) {
+        let mut cur = None;
+        for line in text.lines() {
+            if let Some(p) = line
+                .trim()
+                .strip_prefix('[')
+                .and_then(|l| l.strip_suffix(']'))
+            {
+                self.key_mut(p);
+                cur = Some(p.to_string());
+            } else if let (Some(k), Some((name, v))) = (&cur, name_and_value(line)) {
+                let val = if let Some(d) = v.strip_prefix("dword:") {
+                    (
+                        REG_DWORD,
+                        u32::from_str_radix(d, 16)
+                            .unwrap_or(0)
+                            .to_le_bytes()
+                            .to_vec(),
+                    )
+                } else if let Some(s) = v.strip_prefix("sz:") {
+                    let mut b: Vec<u8> = s.chars().map(|c| c as u8).collect();
+                    b.push(0);
+                    (REG_SZ, b)
+                } else if let Some((t, d)) = v
+                    .split_once(":")
+                    .and_then(|(t, d)| Some((t.strip_prefix("hex")?, d)))
+                {
+                    (t.trim_matches(['(', ')']).parse().unwrap_or(3), unhex(d))
+                } else {
+                    continue;
+                };
+                let k = k.clone();
+                self.key_mut(&k).insert(name.to_string(), val);
             }
         }
     }
 
-    fn save(&self) {
+    /// The whole registry as `registry.txt` has it.
+    fn text(&self) -> String {
         let mut out = String::new();
         for (k, vals) in &self.keys {
             out += &format!("[{k}]\n");
@@ -129,9 +155,21 @@ impl Registry {
             }
             out += "\n";
         }
-        if let Err(e) = std::fs::write(game_dir().join("registry.txt"), out) {
-            log!("warn: cannot save registry.txt: {e}");
+        out
+    }
+
+    fn save(&self) {
+        if let Err(e) = self.save_in(&game_dir()) {
+            log!("warn: cannot save {FILE}: {e}");
         }
+    }
+
+    /// Written as a whole into a file of its own first, then put in place: a process killed
+    /// while writing leaves the last file whole.
+    fn save_in(&self, dir: &Path) -> std::io::Result<()> {
+        let tmp = dir.join(format!("{FILE}.new"));
+        std::fs::write(&tmp, self.text())?;
+        std::fs::rename(&tmp, dir.join(FILE))
     }
 
     fn find(&self, path: &str) -> Option<&String> {
@@ -325,11 +363,18 @@ fn reg_delete_key(c: &mut Cpu) -> u32 {
     for k in gone {
         r.keys.remove(&k);
     }
+    r.save();
+    r.changed = false;
     OK
 }
 
 fn reg_close_key(c: &mut Cpu) -> u32 {
-    reg().open.remove(&arg(c, 0));
+    let mut r = reg();
+    r.open.remove(&arg(c, 0));
+    // written at once, not only when the game ends: a saved game outlives a crash
+    if std::mem::take(&mut r.changed) {
+        r.save();
+    }
     OK
 }
 
@@ -388,7 +433,10 @@ fn reg_set_value_ex(c: &mut Cpu) -> u32 {
         .find(|k| k.eq_ignore_ascii_case(&name))
         .cloned()
         .unwrap_or(name);
-    key.insert(existing, (t, d));
+    let old = key.insert(existing, (t, d.clone()));
+    if old != Some((t, d)) {
+        r.changed = true;
+    }
     OK
 }
 
@@ -416,3 +464,55 @@ pub const IMPORTS: &[Import] = &[
     ("RegFlushKey", 1, reg_flush_key),
     ("GetUserNameA", 2, get_user_name),
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn empty() -> Registry {
+        Registry {
+            loaded: true,
+            keys: BTreeMap::new(),
+            open: BTreeMap::new(),
+            next: 0,
+            changed: false,
+        }
+    }
+
+    #[test]
+    fn names_and_texts_keep_their_spaces() {
+        let mut a = empty();
+        let key = a.key_mut(r"HKEY_CURRENT_USER\Software\Game");
+        key.insert("Game1 ".into(), (3, vec![1, 2, 0xff]));
+        key.insert("Name".into(), (REG_SZ, b"a = b \0".to_vec()));
+        key.insert("Empty".into(), (REG_SZ, vec![0]));
+        key.insert("Volume".into(), (REG_DWORD, vec![7, 0, 0, 0]));
+        let mut b = empty();
+        b.read(&a.text());
+        assert_eq!(a.keys, b.keys);
+    }
+
+    /// The file is replaced as a whole, nothing of the writing is left beside it.
+    #[test]
+    fn file_replaced_whole() {
+        let dir = std::env::temp_dir().join(format!("advapi32_test_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut a = empty();
+        for v in [1, 2] {
+            a.key_mut("K").insert("Volume".into(), (REG_DWORD, vec![v, 0, 0, 0]));
+            a.save_in(&dir).unwrap();
+            let mut b = empty();
+            b.read(&std::fs::read_to_string(dir.join(FILE)).unwrap());
+            assert_eq!(a.keys, b.keys);
+            assert!(!dir.join(format!("{FILE}.new")).exists());
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn lines_by_hand() {
+        let mut a = empty();
+        a.read("[K]\r\nVolume=dword:00000010\r\n");
+        assert_eq!(a.keys["K"]["Volume"], (REG_DWORD, vec![16, 0, 0, 0]));
+    }
+}

@@ -51,7 +51,11 @@ pub struct Launcher {
 }
 
 impl Launcher {
-    pub fn new(game: &'static dyn Game, look: impl Look + 'static, program: &'static str) -> Launcher {
+    pub fn new(
+        game: &'static dyn Game,
+        look: impl Look + 'static,
+        program: &'static str,
+    ) -> Launcher {
         Launcher {
             game,
             look: Box::new(look),
@@ -101,6 +105,11 @@ fn home() -> PathBuf {
         .and_then(|p| p.parent().map(PathBuf::from))
         .unwrap_or_else(|| PathBuf::from("."))
 }
+
+/// A setting's row in a settings tab.
+const ROW_HEIGHT: f32 = 26.0;
+/// A settings tab with more rows than this is shown in two columns.
+const LONG_PAGE: usize = 10;
 
 /// What a task on its own thread reports.
 enum Msg {
@@ -179,7 +188,11 @@ impl App {
             .options()
             .into_iter()
             .map(|mut p| {
-                p.rows.retain(|r| !r.run_only && !matches!(r.kind, win32::platform::options::Kind::Bind(..)));
+                // (bindings and controls to learn: in the game, which reads keys and pads)
+                p.rows.retain(|r| {
+                    use win32::platform::options::Kind;
+                    !r.run_only && !matches!(r.kind, Kind::Bind(..) | Kind::Learn(..))
+                });
                 p
             })
             .filter(|p| !p.rows.is_empty())
@@ -197,7 +210,8 @@ impl App {
             let (tx, ctx) = (app.tx.clone(), ctx.clone());
             std::thread::spawn(move || {
                 let root = win32::setup::root();
-                if let Some(p) = win32::setup::found_image(&root).or_else(win32::setup::found_disc) {
+                if let Some(p) = win32::setup::found_image(&root).or_else(win32::setup::found_disc)
+                {
                     let _ = tx.send(Msg::Found(p));
                     ctx.request_repaint();
                 }
@@ -245,6 +259,7 @@ impl App {
         let image = PathBuf::from(self.settings.image.trim());
         let program = self.program();
         let exe = self.exe.clone();
+        let perf_log = self.settings.perf_log;
         std::thread::spawn(move || {
             let send = |m: Msg| {
                 let _ = tx.send(m);
@@ -255,7 +270,10 @@ impl App {
                     Some(exe) => exe,
                     None => {
                         if image.as_os_str().is_empty() {
-                            return Err("Choose the game's CD (its drive) or an image of it first.".to_string());
+                            return Err(
+                                "Choose the game's CD (its drive) or an image of it first."
+                                    .to_string(),
+                            );
                         }
                         let (tx, ctx) = (tx.clone(), ctx.clone());
                         win32::splash::set_listener(Some(Box::new(move |t: &str| {
@@ -276,11 +294,25 @@ impl App {
                 };
                 if play {
                     if !program.is_file() {
-                        return Err(format!("The game's program is missing: {}", program.display()));
+                        return Err(format!(
+                            "The game's program is missing: {}",
+                            program.display()
+                        ));
                     }
-                    Command::new(&program)
-                        .arg(&exe)
-                        .spawn()
+                    let mut cmd = Command::new(&program);
+                    cmd.arg(&exe);
+                    if perf_log {
+                        cmd.arg("--sample");
+                    }
+                    // on Windows the game writes its log itself (no console); elsewhere its
+                    // output goes into the log beside it, for players' reports
+                    #[cfg(not(windows))]
+                    if let Ok(log) = std::fs::File::create(home().join(win32::game::id().log_file))
+                        && let Ok(err) = log.try_clone()
+                    {
+                        cmd.stdout(log).stderr(err);
+                    }
+                    cmd.spawn()
                         .map_err(|e| format!("Cannot start {}: {e}", program.display()))?;
                     send(Msg::Launched);
                 } else {
@@ -295,7 +327,11 @@ impl App {
     }
 
     fn program(&self) -> PathBuf {
-        home().join(format!("{}{}", self.l.program, std::env::consts::EXE_SUFFIX))
+        home().join(format!(
+            "{}{}",
+            self.l.program,
+            std::env::consts::EXE_SUFFIX
+        ))
     }
 
     fn messages(&mut self) {
@@ -345,13 +381,17 @@ impl App {
             Some(dir) => look.note(ui, &format!("Installed in {}", dir.display())),
             None => {
                 look.note(ui, "The game's CD in a drive, or an image of it (.cue with its .bin files, .iso, .bin, .img, .mdf): the game and its music installed at the first Play, the CD or image never changed.");
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.settings.image)
+                        .desired_width(f32::INFINITY)
+                        .hint_text("No CD or image chosen"),
+                );
+                // under the field, from its left edge
                 ui.horizontal(|ui| {
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.settings.image)
-                            .desired_width(ui.available_width() - 220.0)
-                            .hint_text("No CD or image chosen"),
-                    );
-                    if look.button(ui, "Image").on_hover_text("Choose an image of the CD").clicked()
+                    if look
+                        .button(ui, "Image")
+                        .on_hover_text("Choose an image of the CD")
+                        .clicked()
                         && let Some(p) = rfd::FileDialog::new()
                             .add_filter("CD image", &["cue", "iso", "bin", "img", "mdf"])
                             .pick_file()
@@ -385,12 +425,26 @@ impl App {
             }
         }
         ui.add_space(6.0);
+        look.section(ui, "Problems");
+        let perf_log = ui
+            .checkbox(&mut self.settings.perf_log, "Detailed performance log")
+            .changed();
+        let log = win32::game::id().log_file;
+        look.note(ui, &format!("The game writes {log} beside the launcher: the computer, the settings and the frame rate every 10 s; detailed, also where the time goes (a little slower). Send it with a report."));
+        let open_log = look.button(ui, "Open log folder").clicked();
+        ui.add_space(6.0);
         look.section(ui, "Game folder");
         if look.button(ui, "Open folder").clicked() {
             let dir = self.game_dir().unwrap_or_else(win32::setup::root);
             if let Err(e) = open_folder(&dir) {
                 self.say(format!("Cannot open {}: {e}", dir.display()), true);
             }
+        }
+        if perf_log {
+            self.save_settings();
+        }
+        if open_log && let Err(e) = open_folder(&home()) {
+            self.say(format!("Cannot open {}: {e}", home().display()), true);
         }
         if install {
             self.install(false);
@@ -401,44 +455,81 @@ impl App {
         let look = &*self.l.look;
         let display = ui.ctx().input(|i| {
             let ppp = i.pixels_per_point;
-            i.viewport().monitor_size.map_or((1920, 1080), |s| ((s.x * ppp) as u32, (s.y * ppp) as u32))
+            i.viewport()
+                .monitor_size
+                .map_or((1920, 1080), |s| ((s.x * ppp) as u32, (s.y * ppp) as u32))
         });
         let page = &self.pages[k];
         let mut error = None;
         look.section(ui, page.title);
         look.note(ui, "Saved at once; the game uses them at its next start. Point at a name for what it does.");
-        egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-            for (i, row) in page.rows.iter().enumerate() {
-                let Some((choices, cur)) = row.saved_choices(display) else { continue };
-                ui.horizontal(|ui| {
-                    let (rect, label) = ui.allocate_exact_size(vec2(200.0, 26.0), Sense::hover());
-                    ui.painter().text(
-                        rect.left_center(),
-                        egui::Align2::LEFT_CENTER,
-                        row.name,
-                        egui::TextStyle::Body.resolve(ui.style()),
-                        ui.visuals().text_color(),
-                    );
-                    if !row.note.is_empty() {
-                        label.on_hover_text(row.note);
-                    }
-                    let mut chosen = cur;
-                    let shown = choices.get(cur).cloned().unwrap_or_default();
-                    ComboBox::from_id_salt((k, i)).selected_text(shown).show_ui(ui, |ui| {
-                        for (n, text) in choices.iter().enumerate() {
-                            ui.selectable_value(&mut chosen, n, text);
-                        }
-                    });
-                    if chosen != cur {
-                        // not set up yet: the game folder is made for the settings
-                        match std::fs::create_dir_all(win32::platform::game_dir()) {
-                            Ok(()) => row.choose_saved(chosen, display),
-                            Err(e) => error = Some(format!("Cannot make {}: {e}", win32::platform::game_dir().display())),
+        let rows: Vec<_> = page
+            .rows
+            .iter()
+            .enumerate()
+            .filter_map(|(i, row)| {
+                row.saved_choices(display)
+                    .map(|(choices, cur)| (i, row, choices, cur))
+            })
+            .collect();
+        egui::ScrollArea::vertical()
+            .auto_shrink(false)
+            .show(ui, |ui| {
+                // a long page in two columns, read down the left one first: all of it without
+                // scrolling
+                let columns = if rows.len() > LONG_PAGE { 2 } else { 1 };
+                let per_column = rows.len().div_ceil(columns).max(1);
+                ui.columns(columns, |uis| {
+                    for (ui, rows) in uis.iter_mut().zip(rows.chunks(per_column)) {
+                        for (i, row, choices, cur) in rows {
+                            let mut chosen = *cur;
+                            ui.horizontal(|ui| {
+                                // (and a gap to the column at the right)
+                                let gap = if columns > 1 { 16.0 } else { 0.0 };
+                                let choice =
+                                    ui.spacing().combo_width + ui.spacing().item_spacing.x + gap;
+                                let name = (ui.available_width() - choice).min(200.0);
+                                let (rect, label) =
+                                    ui.allocate_exact_size(vec2(name, ROW_HEIGHT), Sense::hover());
+                                ui.painter().text(
+                                    rect.left_center(),
+                                    egui::Align2::LEFT_CENTER,
+                                    row.name,
+                                    egui::TextStyle::Body.resolve(ui.style()),
+                                    ui.visuals().text_color(),
+                                );
+                                if !row.note.is_empty() {
+                                    label.on_hover_text(row.note);
+                                }
+                                let shown = choices.get(*cur).cloned().unwrap_or_default();
+                                let mut combo =
+                                    ComboBox::from_id_salt((k, *i)).selected_text(shown);
+                                if columns > 1 {
+                                    // a long choice stays in its column
+                                    combo = combo.truncate();
+                                }
+                                combo.show_ui(ui, |ui| {
+                                    for (n, text) in choices.iter().enumerate() {
+                                        ui.selectable_value(&mut chosen, n, text);
+                                    }
+                                });
+                            });
+                            if chosen != *cur {
+                                // not set up yet: the game folder is made for the settings
+                                match std::fs::create_dir_all(win32::platform::game_dir()) {
+                                    Ok(()) => row.choose_saved(chosen, display),
+                                    Err(e) => {
+                                        error = Some(format!(
+                                            "Cannot make {}: {e}",
+                                            win32::platform::game_dir().display()
+                                        ))
+                                    }
+                                }
+                            }
                         }
                     }
                 });
-            }
-        });
+            });
         if let Some(e) = error {
             self.say(e, true);
         }
@@ -447,7 +538,13 @@ impl App {
     fn saves_tab(&mut self, ui: &mut egui::Ui) {
         let look = &*self.l.look;
         look.section(ui, "Backups");
-        look.note(ui, &format!("Saves and settings, kept in {} next to the launcher. Close the game first.", saves::BACKUP_DIR));
+        look.note(
+            ui,
+            &format!(
+                "Saves and settings, kept in {} next to the launcher. Close the game first.",
+                saves::BACKUP_DIR
+            ),
+        );
         let Some(game) = self.game_dir() else {
             look.note(ui, "The game is not installed yet.");
             return;
@@ -455,7 +552,13 @@ impl App {
         if look.button(ui, "Back up now").clicked() {
             let r = saves::backup(&game, &home().join(saves::BACKUP_DIR), &saves::save_files());
             match r {
-                Ok(p) => self.say(format!("Backup made: {}", p.file_name().unwrap_or_default().to_string_lossy()), false),
+                Ok(p) => self.say(
+                    format!(
+                        "Backup made: {}",
+                        p.file_name().unwrap_or_default().to_string_lossy()
+                    ),
+                    false,
+                ),
                 Err(e) => self.say(format!("Backup failed: {e}"), true),
             }
             self.refresh_backups();
@@ -463,12 +566,19 @@ impl App {
         }
         let look = &*self.l.look;
         ui.horizontal(|ui| {
-            let shown = self.backups.get(self.backup).cloned().unwrap_or_else(|| "No backups yet".into());
-            ComboBox::from_id_salt("backups").selected_text(shown).width(300.0).show_ui(ui, |ui| {
-                for (i, name) in self.backups.iter().enumerate() {
-                    ui.selectable_value(&mut self.backup, i, name);
-                }
-            });
+            let shown = self
+                .backups
+                .get(self.backup)
+                .cloned()
+                .unwrap_or_else(|| "No backups yet".into());
+            ComboBox::from_id_salt("backups")
+                .selected_text(shown)
+                .width(300.0)
+                .show_ui(ui, |ui| {
+                    for (i, name) in self.backups.iter().enumerate() {
+                        ui.selectable_value(&mut self.backup, i, name);
+                    }
+                });
             ui.add_enabled_ui(!self.backups.is_empty(), |ui| {
                 if look.button(ui, "Restore").clicked() {
                     self.ask_restore = true;
@@ -478,8 +588,16 @@ impl App {
     }
 
     fn restore(&mut self) {
-        let (Some(game), Some(name)) = (self.game_dir(), self.backups.get(self.backup).cloned()) else { return };
-        let r = saves::restore(&home().join(saves::BACKUP_DIR), &name, &game, &saves::save_files());
+        let (Some(game), Some(name)) = (self.game_dir(), self.backups.get(self.backup).cloned())
+        else {
+            return;
+        };
+        let r = saves::restore(
+            &home().join(saves::BACKUP_DIR),
+            &name,
+            &game,
+            &saves::save_files(),
+        );
         match r {
             // the settings shown were read before (the registry is read once)
             Ok(n) => self.say(format!("Restored {n} files (the ones replaced were backed up first). Start the launcher again to see the settings restored."), false),
@@ -552,42 +670,58 @@ impl eframe::App for App {
         self.tab = self.tab.min(titles.len() - 1);
         ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
             ui.add_enabled_ui(!self.busy, |ui| {
-                self.l.look.header(ui, win32::game::id().title, self.l.version);
+                self.l
+                    .look
+                    .header(ui, win32::game::id().title, self.l.version);
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
                     let n = titles.len() as f32;
                     let w = ((ui.available_width() - 8.0 * (n - 1.0)) / n).min(140.0);
                     for (i, t) in titles.iter().enumerate() {
-                        if self.l.look.tab(ui, t, vec2(w, 30.0), self.tab == i).clicked() {
+                        if self
+                            .l
+                            .look
+                            .tab(ui, t, vec2(w, 30.0), self.tab == i)
+                            .clicked()
+                        {
                             self.tab = i;
                         }
                     }
                 });
                 ui.add_space(10.0);
-                let rect = egui::Rect::from_min_max(ui.cursor().min, egui::pos2(inner.right(), inner.bottom() - 54.0));
+                let rect = egui::Rect::from_min_max(
+                    ui.cursor().min,
+                    egui::pos2(inner.right(), inner.bottom() - 54.0),
+                );
                 self.l.look.panel(ui.painter(), rect);
-                ui.scope_builder(egui::UiBuilder::new().max_rect(rect.shrink2(vec2(20.0, 14.0))), |ui| {
-                    let pages = self.pages.len();
-                    // the game's own tabs start after the Saves tab, when there is one
-                    let own = pages + 1 + self.l.saves as usize;
-                    match self.tab {
-                        0 => self.game_tab(ui),
-                        k if k <= pages => self.page_tab(ui, k - 1),
-                        k if k < own => self.saves_tab(ui),
-                        k => {
-                            let look = &*self.l.look;
-                            if let Some(t) = self.l.tabs.get_mut(k - own)
-                                && let Some(text) = (t.ui)(ui, look)
-                            {
-                                self.status = Status { text, error: false };
+                ui.scope_builder(
+                    egui::UiBuilder::new().max_rect(rect.shrink2(vec2(20.0, 14.0))),
+                    |ui| {
+                        let pages = self.pages.len();
+                        // the game's own tabs start after the Saves tab, when there is one
+                        let own = pages + 1 + self.l.saves as usize;
+                        match self.tab {
+                            0 => self.game_tab(ui),
+                            k if k <= pages => self.page_tab(ui, k - 1),
+                            k if k < own => self.saves_tab(ui),
+                            k => {
+                                let look = &*self.l.look;
+                                if let Some(t) = self.l.tabs.get_mut(k - own)
+                                    && let Some(text) = (t.ui)(ui, look)
+                                {
+                                    self.status = Status { text, error: false };
+                                }
                             }
                         }
-                    }
-                });
+                    },
+                );
             });
             let bottom = egui::Rect::from_min_max(
-                egui::pos2(inner.left() + self.l.look.status_inset(), inner.bottom() - 38.0),
+                egui::pos2(
+                    inner.left() + self.l.look.status_inset(),
+                    inner.bottom() - 38.0,
+                ),
                 inner.max,
             );
             ui.scope_builder(egui::UiBuilder::new().max_rect(bottom), |ui| {
@@ -602,7 +736,12 @@ impl eframe::App for App {
                     ui.label(text);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.add_enabled_ui(!self.busy, |ui| {
-                            if self.l.look.big_button(ui, "Play", vec2(140.0, 38.0), true).clicked() {
+                            if self
+                                .l
+                                .look
+                                .big_button(ui, "Play", vec2(140.0, 38.0), true)
+                                .clicked()
+                            {
                                 self.install(true);
                             }
                         });

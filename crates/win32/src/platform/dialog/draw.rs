@@ -4,6 +4,7 @@
 use super::font::{FIRST, GLYPHS};
 use super::{Control, Dialog, Kind, OV_H, OV_W, ROW};
 
+
 /// The game's colours (`Game::palette`).
 fn pal() -> crate::game::Palette {
     crate::game::game().palette()
@@ -181,11 +182,7 @@ fn control(cv: &mut Canvas, d: &Dialog, k: usize) {
         return;
     }
     let r = c.rect;
-    let fg = if c.enabled {
-        pal().text
-    } else {
-        pal().text_off
-    };
+    let fg = if c.enabled { pal().text } else { pal().text_off };
     let text = plain(&c.text);
     let hot = d.hot == Some(k) && c.interactive();
     match &c.kind {
@@ -198,14 +195,7 @@ fn control(cv: &mut Canvas, d: &Dialog, k: usize) {
                 pal().face
             };
             cv.fill(inset(r, 1), face);
-            cv.frame(
-                r,
-                if *default || hot {
-                    pal().edge_hi
-                } else {
-                    pal().edge
-                },
-            );
+            cv.frame(r, if *default || hot { pal().edge_hi } else { pal().edge });
             if *default {
                 cv.frame(inset(r, 1), pal().edge);
             }
@@ -274,14 +264,7 @@ fn control(cv: &mut Canvas, d: &Dialog, k: usize) {
         }
         Kind::Edit { .. } => {
             cv.fill(r, pal().well);
-            cv.frame(
-                r,
-                if d.focus == Some(k) {
-                    pal().edge_hi
-                } else {
-                    pal().edge
-                },
-            );
+            cv.frame(r, if d.focus == Some(k) { pal().edge_hi } else { pal().edge });
             typed_text(
                 cv,
                 [r[0] + 1, r[1], r[2] - 1, r[3]],
@@ -359,25 +342,13 @@ fn rows(cv: &mut Canvas, r: [i32; 4], items: &[(String, u32)], sel: i32, top: i3
 fn dialog(cv: &mut Canvas, d: &Dialog, above: bool) {
     let r = d.rect;
     // a dialog over another one hides it completely
-    cv.fill(
-        r,
-        if above {
-            pal().panel | 0xff00_0000
-        } else {
-            pal().panel
-        },
-    );
+    cv.fill(r, if above { pal().panel | 0xff00_0000 } else { pal().panel });
     cv.frame(r, pal().edge_hi);
     cv.frame(inset(r, 1), pal().edge);
     if d.caption {
         let bar = [r[0] + 2, r[1] + 2, r[2] - 2, r[1] + 14];
         cv.fill(bar, pal().caption);
-        cv.label(
-            [bar[0] + 4, bar[1], bar[2], bar[3]],
-            &d.title,
-            pal().text,
-            0,
-        );
+        cv.label([bar[0] + 4, bar[1], bar[2], bar[3]], &d.title, pal().text, 0);
     }
     for k in 0..d.controls.len() {
         control(cv, d, k);
