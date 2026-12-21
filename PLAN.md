@@ -225,7 +225,9 @@ to recomp_kit ef39d18 on 2026-12-21: all of `crates/` as there, but for `Launche
       percentile) 1.05 -> 0.13 ms at the same rate; Max FPS 144 stays 144. Skull Fortress
       entered, F10 opened and closed there (screenshots). Not checked: walking in a level,
       other displays (60 Hz, a second one, G-Sync), Linux, the pads
-- [ ] release (tag `v*`)
+- [x] release (tag `v*`): 0.1.0 on 2026-12-21, built by `.github/workflows/build.yml` (started by
+      hand first, then the tag). Checked: the Windows package of the run by hand, started with
+      the game files, to the main menu. Not checked: the Linux package started
 
 ## Open
 
