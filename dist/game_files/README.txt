@@ -1,14 +1,20 @@
-Put an image of your Pandemonium! CD (.iso or .bin) next to rustemonium.exe
-(Linux: rustemonium), or put your copy of the game (PC version) into this folder:
-the contents of the CD, an image of the CD (.iso or .bin), or your
-installed game folder.
+Put your Pandemonium! CD (US version, 1996) into a drive, or put an image of
+it next to rustemonium.exe (Linux: rustemonium) or into this folder: the .cue
+sheet with its .bin file(s). The music is the CD's audio tracks, so keep the
+.cue next to the .bin. An .iso, .img or .mdf works for the game's files, but
+an .iso has no music.
 
-At its next start rustemonium finds the game, checks that it is a version
+You can also copy the contents of the CD (or your installed game folder) into
+this folder.
+
+At its next start rustemonium finds the game, checks that it is the version
 this port knows, and sets it up here:
 
-  GAMEFOLDER\   the game's EXE and data (and your settings and saved games)
-  Video\        the videos, if the game has any on its CD
+  Pandemonium\  the game's EXE, data and videos (and your settings)
+  Music\        the CD's music
 
-From a CD image these are taken out; the image stays where it is.
-Nothing in this folder is ever deleted: remove the image or other
-copies yourself once the game runs.
+The CD or its image is not needed after that; it stays where it is.
+Nothing in this folder is ever deleted: remove the image or other copies
+yourself once the game runs.
+
+Settings (window, resolution, widescreen, frame rate, gamepad): press F10.
