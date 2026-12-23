@@ -2584,7 +2584,7 @@ dependencies = [
 
 [[package]]
 name = "rustemonium"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "recomp",
  "win32",
@@ -2592,7 +2592,7 @@ dependencies = [
 
 [[package]]
 name = "rustemonium-launcher"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "launcher",
  "rustemonium",
