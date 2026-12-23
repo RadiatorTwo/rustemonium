@@ -267,7 +267,7 @@ to recomp_kit ef39d18 on 2026-12-21: all of `crates/` as there, but for `Launche
   watch's system calls ~9 %. Unlimited on a busy computer a rare picture of 20-55 ms (once
   1.3 s): the game thread waits for a lock, probably the present thread's; not found.
 - `Launcher::saves` is only here, not in recomp_kit.
-  Also only here: user32 `keys_frame`, `key_due`, `key_held_back` (ask).
+  (In recomp_kit 1b75d98: user32 `keys_frame`, `key_due`, `key_held_back`.)
   (In recomp_kit 226d54d: `hold_memory`, `filter_all`, `smooth.rs`. In bf2b878: `GlideExt::vertex`
   with the address. In 5702e51: the setup from a CD drive, `cdrom.rs`.)
 
