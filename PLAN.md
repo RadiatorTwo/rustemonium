@@ -247,6 +247,9 @@ to recomp_kit 1b75d98 on 2026-12-23: all of `crates/` as there, but for `Launche
 - [x] release (tag `v*`): 0.1.0 on 2026-12-21, built by `.github/workflows/build.yml` (started by
       hand first, then the tag). Checked: the Windows package of the run by hand, started with
       the game files, to the main menu. Not checked: the Linux package started
+- [x] release 0.1.1 on 2026-12-23 (the double jump, even pictures after a pause, the launcher's
+      handles), built the same way. Checked: the Windows package of the run by hand in Skull
+      Fortress, with a double jump (scripted). Not checked: the Linux package started
 
 ## Open
 
