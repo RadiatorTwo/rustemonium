@@ -16,6 +16,10 @@
 //! afterwards (`tween::Statics`, the heap's bookkeeping with `heap_keep`). Each picture shows
 //! the game between its last two logic frames (`pictures.rs`), a frame late.
 //!
+//! Showing the game a frame late costs the player time to react. The keys that came during the
+//! wait therefore reach the logic frame after it (`take_keys`; the game took them a frame
+//! later), and the double jump goes by the frame on the screen (`jump.rs`).
+//!
 //! Pacing: a picture is shown no sooner than the frame limit allows (`frame_limit::pace`), with
 //! vsync each at a refresh of the display (`vblank.rs`), at least as long apart as a picture
 //! costs, and drawn for that refresh's time (`Pacer::next_shown`); the wait for it is before
@@ -35,7 +39,7 @@ use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 use win32::platform::glide;
 use win32::platform::tween::{self, LogicClock, Pacer, Statics};
-use win32::platform::{frame_limit, guest_call, hold_turn, input_clock, mem, without_turn};
+use win32::platform::{frame_limit, guest_call, hold_turn, input_clock, mem, user32, without_turn};
 
 /// Waits for the next frame: `wait_until(last + 33)` (cdecl: the last frame's time, a pointer
 /// the game passes 30 in); returns the game's time (ms).
@@ -344,6 +348,9 @@ fn wait(c: &mut Cpu, kind: Loop) {
     LOGIC.frame(|| one(c), &PACER, period());
     *LAST.lock().unwrap() = Some(Instant::now());
     input_clock::logic_frame(LOGIC.frame_time());
+    if kind == Loop::Level {
+        take_keys(c);
+    }
     FRAME.store(f + 1, Ordering::Relaxed);
     log(f + 1, pictures, drawing, logic);
     let now = guest_call(c, NOW_MS.at(), &[]);
@@ -493,9 +500,24 @@ pub fn camera_look(c: &mut Cpu) {
     camera_move(c, CAMERA_MOVES[1]);
 }
 
+/// The keys that came since the last logic frame, before the next one reads them. The game takes
+/// one message a frame, in `PRESENT`, after its logic: a key pressed worked a frame later, one
+/// behind another key's messages (WM_KEYDOWN, WM_CHAR, WM_KEYUP) up to three more.
+fn take_keys(c: &mut Cpu) {
+    user32::keys_frame();
+    while user32::key_due() {
+        guest_call(c, PUMP_MESSAGES.at(), &[]);
+    }
+}
+
+/// The logic frame running in the loop (None: another loop, or `--no-pictures`).
+pub fn logic_frame() -> Option<u64> {
+    (LOOP_FRAME.load(Ordering::Relaxed) && !in_picture()).then(|| FRAME.load(Ordering::Relaxed))
+}
+
 /// Messages: not in a picture (they reach the game at its logic frames, as before).
 pub fn pump_messages(c: &mut Cpu) {
-    if in_picture() {
+    if in_picture() || LOOP_FRAME.load(Ordering::Relaxed) && user32::key_held_back() {
         return skip(c);
     }
     call_original(c, PUMP_MESSAGES.at());

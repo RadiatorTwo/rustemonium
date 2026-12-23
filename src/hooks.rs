@@ -32,6 +32,7 @@ pub fn all() -> Vec<(u32, Hook)> {
         (frames::LOOK_ANGLES, frames::look_angles),
         (frames::PUMP_MESSAGES, frames::pump_messages),
         (frames::PAUSE_WAIT, frames::pause_wait),
+        (crate::jump::READ_PAD, crate::jump::read_pad),
         (
             crate::pictures::CAMERA_MATRIX,
             crate::pictures::camera_matrix,

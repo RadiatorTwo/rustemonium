@@ -14,6 +14,12 @@
 0x40fa90 draw_player_parts  a player's children ([player+8], a tree like the level's: first child +8, next +4): the body's parts, kind 5 with a quaternion at +0x28 (the animation); writes points of the parts to the list at [player+0xa0] (0x475284)
 0x433ac0 look_angles  the camera's angles from target minus place: turn [view+0x2a] (0x4149a0), tilt [view+0x28] (0x414a30, negated, & 0xfff)
 0x410410 rotation  a 3×3 matrix (4096 = 1) from three 16-bit angles (cdecl: matrix, sine table 0x468030, angles); camera_matrix passes -[view+0x28], -[view+0x2a], 0x800 - [view+0x2c] and returns to 0x412035
+0x428230 player_handler  the player in the air and on the ground (the object at +4): read_pad, the jump (speed [0x815004]), the double jump at 0x428bc1: Jump pressed anew, not jumped twice yet (0x8000000 in player_state), player_act & 0xf0000 = 0, -0x400 < jump_speed < 0xc00
+0x42ac30 read_pad  pad to pad_last, then the buttons (0x441f40) into pad; the demo's recording instead when [0x471c58] & 0x102
+0x470374 pad  the pad bits of this logic frame; 0x470378 those of the last
+0x4714f8 actions  points to the actions' pad bits: +0 Fire?, +1 Jump
+0x814e70 player_state  bits: 0x2000 jumping, 0x8000000 no double jump any more
+0x814e88 jump_speed  the player's speed upwards (679 less each logic frame in the air)
 0x425200 player  the player in control ([0x5e4bec] for 0)
 0x40bcf0 nothing  ret
 0x5e4bec player_ptr  the player in control (not always 4-aligned)

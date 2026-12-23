@@ -225,6 +225,18 @@ to recomp_kit ef39d18 on 2026-12-21: all of `crates/` as there, but for `Launche
       percentile) 1.05 -> 0.13 ms at the same rate; Max FPS 144 stays 144. Skull Fortress
       entered, F10 opened and closed there (screenshots). Not checked: walking in a level,
       other displays (60 Hz, a second one, G-Sync), Linux, the pads
+- [x] the double jump was hard to time (2026-12-23, reported at high frame rates). The player's
+      handler takes a new press of Jump in the air only at an upward speed of -0x3ff..0xbff,
+      679 less each frame: 6 logic frames, the last the second after the top. Measured in
+      Skull Fortress: a logic frame is fully shown 41 ms after it ran at 120 fps (37..50 at
+      30 fps, by the pictures' phase), so the last moment had passed when the top was seen;
+      and a key worked a logic frame late (messages taken after the logic, one a frame). Now
+      keys reach the next logic frame (`frames::take_keys`, ~50 ms sooner; user32
+      `key_due`: a key's second change waits a frame, so a short tap is not lost), and a press
+      also counts when the frame before, the one on the screen, was in time (`src/jump.rs`).
+      Checked (scripted, `--places-log` with a probe): presses every 33 ms, 7 frames taken
+      instead of 6, the 6 as before; taps of 10 ms, walking on, the pad, the pause, 30 and
+      120 fps; by the user by playing. Not checked: other levels, Fargus
 - [x] release (tag `v*`): 0.1.0 on 2026-12-21, built by `.github/workflows/build.yml` (started by
       hand first, then the tag). Checked: the Windows package of the run by hand, started with
       the game files, to the main menu. Not checked: the Linux package started
@@ -255,6 +267,7 @@ to recomp_kit ef39d18 on 2026-12-21: all of `crates/` as there, but for `Launche
   watch's system calls ~9 %. Unlimited on a busy computer a rare picture of 20-55 ms (once
   1.3 s): the game thread waits for a lock, probably the present thread's; not found.
 - `Launcher::saves` is only here, not in recomp_kit.
+  Also only here: user32 `keys_frame`, `key_due`, `key_held_back` (ask).
   (In recomp_kit 226d54d: `hold_memory`, `filter_all`, `smooth.rs`. In bf2b878: `GlideExt::vertex`
   with the address. In 5702e51: the setup from a CD drive, `cdrom.rs`.)
 
@@ -276,6 +289,9 @@ to recomp_kit ef39d18 on 2026-12-21: all of `crates/` as there, but for `Launche
   so RDTSC ran on through F10 (and a savestate did not put it back). RDTSC now reads the
   guest clock (`recomp::rt::set_rdtsc_clock`, set to `kernel32::guest_ns` in run.rs). A
   candidate for recomp_kit too (ask).
+- The demo is not the same in every run: one hit (about logic frame 616..619) comes a frame or
+  more sooner or later, also in the build before the double jump's change. No use for comparing
+  two builds frame by frame.
 - Frame rates: the main menu runs at 15 fps, a level at 30 fps (`--sample`).
 - Scripted input into a level: `4000:Escape 6000:Escape` skip the intros, `9000:Enter` New
   Game, then on the map Enter (twice, ~5 s apart) and Enter again at "Press Spacebar to enter

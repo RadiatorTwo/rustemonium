@@ -3,6 +3,7 @@
 
 pub mod frames;
 pub mod hooks;
+pub mod jump;
 pub mod pad;
 pub mod pictures;
 pub mod subpixel;
