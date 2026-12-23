@@ -3,8 +3,7 @@
 The way through: recomp_kit's docs/GUIDE.md. Tick off what is done, note what was learned.
 Framework in `crates/`: copied from recomp_kit 9f9aeb5 2026-12-13; this port's changes to it
 are in recomp_kit 8cdb619 (relocations of combined images, DLL seeds, 6 imports). Brought up
-to recomp_kit ef39d18 on 2026-12-21: all of `crates/` as there, but for `Launcher::saves`
-(`Pacer::next_swap` is in recomp_kit b4233ee).
+to recomp_kit 1b75d98 on 2026-12-23: all of `crates/` as there, but for `Launcher::saves`.
 
 ## 1. Start
 
@@ -237,6 +236,14 @@ to recomp_kit ef39d18 on 2026-12-21: all of `crates/` as there, but for `Launche
       Checked (scripted, `--places-log` with a probe): presses every 33 ms, 7 frames taken
       instead of 6, the 6 as before; taps of 10 ms, walking on, the pad, the pause, 30 and
       120 fps; by the user by playing. Not checked: other levels, Fargus
+- [x] recomp_kit's fixes since b4233ee (2026-12-23): uneven pictures after a pause with vsync in
+      fullscreen (`Pacer::pace_on` waits for each picture's turn itself), the launcher starts
+      the game without its handles (`spawn.rs`), flags after `repe cmps`/`repne scas` with
+      ecx 0, `LogicClock::frame`'s `swaps_first` (false here: a picture is drawn, then
+      swapped). Measured (fullscreen, 120 Hz, Skull Fortress; time between two pictures, 1st
+      and 99th percentile): after the game's pause 2.55..11.54 -> 6.85..9.66 ms, after F10
+      3.24..9.31 -> 8.04..8.60 ms. Not checked: the game started by a click in the launcher,
+      other refresh rates, Linux
 - [x] release (tag `v*`): 0.1.0 on 2026-12-21, built by `.github/workflows/build.yml` (started by
       hand first, then the tag). Checked: the Windows package of the run by hand, started with
       the game files, to the main menu. Not checked: the Linux package started

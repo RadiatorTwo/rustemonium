@@ -345,7 +345,8 @@ fn wait(c: &mut Cpu, kind: Loop) {
     if late {
         one(c);
     }
-    LOGIC.frame(|| one(c), &PACER, period());
+    // (a picture is drawn, then swapped: not `swaps_first`)
+    LOGIC.frame(|| one(c), &PACER, period(), false);
     *LAST.lock().unwrap() = Some(Instant::now());
     input_clock::logic_frame(LOGIC.frame_time());
     if kind == Loop::Level {
