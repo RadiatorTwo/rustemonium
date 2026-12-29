@@ -14,8 +14,8 @@
 //! out of the bilinear filter, and their share becomes a soft alpha edge.
 //!
 //! Textures are kept premultiplied by their coverage (the key is black, as the game always
-//! sets it): rgb and coverage in `array`, the texture's alpha (covered and keyed share) in
-//! `alpha`. Filtered by the GPU that is the keyed bilinear filter above, and it also gives
+//! sets it): rgb and coverage in `Sheet::array`, the texture's alpha (covered and keyed share)
+//! in `Sheet::alpha`. Filtered by the GPU that is the keyed bilinear filter above, and it also gives
 //! mipmaps and anisotropic filtering without dark fringes (`filtering`: REG_DWORD
 //! `TextureFilter`). A page is an atlas of small pictures: a primitive samples inside the
 //! rectangle of its texture coordinates, at a level that still has a few texels of it.
@@ -155,8 +155,9 @@ pub enum View {
     Half(bool),
 }
 
-/// A texture in TMU memory: a layer of the texture array.
+/// A texture in TMU memory: a layer of one of the texture arrays (`Glide::sheets`).
 struct Texture {
+    sheet: usize,
     layer: u32,
     w: u32,
     h: u32,
@@ -212,15 +213,98 @@ impl std::hash::Hasher for AddrHasher {
     }
 }
 
-/// Layers of the texture array at first: TMU memory holds 64 textures of 256x256 at 8 bits.
-/// Small textures fit many more (Recoil downloads 621 at a mission's start): the array then
-/// grows (`grow`), up to `MAX_LAYERS` or the driver's limit.
+/// The sides of the sheets' layers: small textures have arrays of their own. Pandemonium's are
+/// nearly all 16x16 to 64x64, more than 1000 in TMU memory after some levels: in 2048 layers of
+/// 256x256 that was a gigabyte for 4 MB of texels. On an AMD card each upload then took
+/// milliseconds, a level's seconds (issue #2, from its log; the driver copying an array in use
+/// before it writes to it would explain it, not checked on one).
+const SIDES: [u32; 2] = [64, 256];
+/// Layers of the large sheet at first: TMU memory holds 64 textures of 256x256 at 8 bits.
+/// Smaller ones fit more: the arrays then grow (`grow`), up to `MAX_LAYERS` or the driver's
+/// limit. The small sheet has them all from the start (67 MB).
 const LAYERS: u32 = 64;
 const MAX_LAYERS: u32 = 2048;
 /// Levels of a 256x256 texture: 256 ... 1.
 const LEVELS: i32 = 9;
 /// Layers of the replacements' array.
 const HD_LAYERS: u32 = 32;
+
+/// The sheet (`SIDES`) for a texture of `w` x `h`.
+fn sheet_for(w: u32, h: u32) -> usize {
+    SIDES
+        .iter()
+        .position(|&s| w.max(h) <= s)
+        .unwrap_or(SIDES.len() - 1)
+}
+
+/// Which layers of an array are free. (They were searched for among all textures at each
+/// download: 0.06 ms with 500 of them, growing with their number's square.)
+struct Layers {
+    n: u32,
+    free: Vec<u32>,
+}
+
+impl Layers {
+    fn new(n: u32) -> Layers {
+        Layers {
+            n,
+            free: (0..n).rev().collect(),
+        }
+    }
+
+    fn take(&mut self) -> Option<u32> {
+        self.free.pop()
+    }
+
+    fn give(&mut self, layer: u32) {
+        debug_assert!(layer < self.n && !self.free.contains(&layer));
+        self.free.push(layer);
+    }
+
+    fn grow(&mut self, n: u32) {
+        self.free.extend((self.n..n).rev());
+        self.n = n;
+    }
+
+    /// Only the layers `used` are taken.
+    fn only(&mut self, used: impl Iterator<Item = u32>) {
+        let mut taken = vec![false; self.n as usize];
+        for l in used {
+            taken[l as usize] = true;
+        }
+        self.free = (0..self.n).rev().filter(|&l| !taken[l as usize]).collect();
+    }
+}
+
+/// The textures up to one size (`SIDES`), a layer each.
+struct Sheet {
+    side: u32,
+    /// rgb premultiplied by coverage and the coverage, with mipmaps (see the module)
+    array: glow::Texture,
+    /// the textures' alpha: its share in covered texels, and in keyed ones
+    alpha: glow::Texture,
+    layers: Layers,
+}
+
+impl Sheet {
+    fn open(gl: &glow::Context, side: u32, n: u32) -> Sheet {
+        unsafe {
+            Sheet {
+                side,
+                array: layer_array(gl, glow::RGBA8, side, n),
+                alpha: layer_array(gl, glow::RG8, side, n),
+                layers: Layers::new(n),
+            }
+        }
+    }
+
+    fn delete(&self, gl: &glow::Context) {
+        unsafe {
+            gl.delete_texture(self.array);
+            gl.delete_texture(self.alpha);
+        }
+    }
+}
 
 /// The replacement textures: pages at `scale` times the size, rgb premultiplied by the
 /// coverage and the coverage (as `array`), with mipmaps; framebuffers to copy between layers.
@@ -338,13 +422,10 @@ struct Glide {
     /// the threads that drew and the swap they last drew at (`with`), the swaps so far
     drawers: Vec<(u64, u64)>,
     swaps: u64,
-    /// every texture, 256x256 at most, in one array: rgb premultiplied by coverage and the
-    /// coverage, with mipmaps (see the module)
-    array: glow::Texture,
-    /// the textures' alpha: its share in covered texels, and in keyed ones
-    alpha: glow::Texture,
-    /// the arrays' layers now, and the most they grow to
-    layers: u32,
+    /// every texture, 256x256 at most, by its size (`SIDES`); a primitive says which it reads,
+    /// so textures of both sizes go into one batch
+    sheets: [Sheet; 2],
+    /// the most layers the arrays grow to
     max_layers: u32,
     /// replacement textures, when there are any
     hd: Option<Hd>,
@@ -570,8 +651,11 @@ void main() {
 "#;
 
 const FS: &str = r#"
+// the textures by size (`SIDES`): small ones, large ones
 uniform sampler2DArray tex;     // rgb * coverage, coverage
 uniform sampler2DArray tex_a;   // alpha * coverage, alpha * (1 - coverage)
+uniform sampler2DArray big;
+uniform sampler2DArray big_a;
 uniform sampler2DArray tex_hd;  // replacements: rgb * coverage, coverage, larger
 uniform int mipmaps;            // filtered by the GPU with mipmaps
 uniform ivec2 clamp_st;
@@ -602,6 +686,7 @@ int cc_inv;
 ivec4 ac;              // alpha combine
 int ac_inv;
 int use_tex;
+bool large;            // the texture is in `big`
 int layer;
 int hd_layer;          // the replacement's layer, -1: none
 ivec2 tex_size;
@@ -612,15 +697,16 @@ vec4 texel(ivec2 p) {
     ivec2 s = tex_size;
     p = ivec2(clamp_st.x != 0 ? clamp(p.x, 0, s.x - 1) : ((p.x % s.x) + s.x) % s.x,
               clamp_st.y != 0 ? clamp(p.y, 0, s.y - 1) : ((p.y % s.y) + s.y) % s.y);
-    vec4 a = texelFetch(tex_a, ivec3(p, layer), 0);
-    return vec4(texelFetch(tex, ivec3(p, layer), 0).rgb, a.r + a.g);
+    ivec3 q = ivec3(p, layer);
+    vec4 a = large ? texelFetch(big_a, q, 0) : texelFetch(tex_a, q, 0);
+    return vec4((large ? texelFetch(big, q, 0) : texelFetch(tex, q, 0)).rgb, a.r + a.g);
 }
 
 // The GPU's trilinear (and anisotropic) filter: inside the primitive's texture rectangle,
 // at most at the level where that still spans 4 texels (a page is an atlas). A replacement
 // gives the colour and coverage; the texel alpha stays the original's.
 vec4 sample_mip(out float cover) {
-    vec2 size = vec2(textureSize(tex, 0).xy);
+    vec2 size = vec2((large ? textureSize(big, 0) : textureSize(tex, 0)).xy);
     vec2 dx = dFdx(st), dy = dFdy(st);
     vec2 lo = st_box.xy, hi = st_box.zw;
     // a texture repeated over the primitive (its rectangle leaves the texture): the place in
@@ -644,10 +730,17 @@ vec4 sample_mip(out float cover) {
     vec2 m = vec2(0.5 * exp2(max(lod, 0.0)));
     vec2 p = clamp(q, lo + min(m, (hi - lo) * 0.5), hi - min(m, (hi - lo) * 0.5));
     vec3 uv = vec3(p / size, float(layer));
-    vec4 c = textureGrad(tex, uv, dx / size, dy / size);
-    vec4 a = textureGrad(tex_a, uv, dx / size, dy / size);
+    vec4 c, a;
+    if (large) {
+        c = textureGrad(big, uv, dx / size, dy / size);
+        a = textureGrad(big_a, uv, dx / size, dy / size);
+    } else {
+        c = textureGrad(tex, uv, dx / size, dy / size);
+        a = textureGrad(tex_a, uv, dx / size, dy / size);
+    }
     float ta = c.a > 0.0 ? a.r / c.a : 0.0;
-    if (hd_layer >= 0) c = textureGrad(tex_hd, vec3(uv.xy, float(hd_layer)), dx / size, dy / size);
+    // (a replacement's layer is a page of 256x256, scaled)
+    if (hd_layer >= 0) c = textureGrad(tex_hd, vec3(p / 256.0, float(hd_layer)), dx / 256.0, dy / 256.0);
     if (chroma == 0) {
         cover = 1.0;
         return vec4(c.rgb, a.r + a.g);
@@ -719,6 +812,7 @@ void main() {
     ac_inv = int((vmode.z >> 1) & 1u);
     use_tex = int((vmode.z >> 2) & 1u);
     bool tex_alpha_zero = ((vmode.z >> 3) & 1u) != 0u;
+    large = ((vmode.z >> 4) & 1u) != 0u;
     layer = int((vmode.z >> 8) & 4095u);
     hd_layer = int(vmode.z >> 20) - 1;
     tex_size = ivec2(vmode.w & 0x3ffu, (vmode.w >> 10) & 0x3ffu);
@@ -900,6 +994,8 @@ struct Uniforms {
     space: Option<glow::UniformLocation>,
     tex: Option<glow::UniformLocation>,
     tex_a: Option<glow::UniformLocation>,
+    big: Option<glow::UniformLocation>,
+    big_a: Option<glow::UniformLocation>,
     tex_hd: Option<glow::UniformLocation>,
     mipmaps: Option<glow::UniformLocation>,
     clamp_st: Option<glow::UniformLocation>,
@@ -922,6 +1018,8 @@ impl Uniforms {
             space: u("space"),
             tex: u("tex"),
             tex_a: u("tex_a"),
+            big: u("big"),
+            big_a: u("big_a"),
             tex_hd: u("tex_hd"),
             mipmaps: u("mipmaps"),
             clamp_st: u("clamp_st"),
@@ -1032,8 +1130,8 @@ fn half(px: &[u8], w: usize, h: usize, ch: usize) -> (Vec<u8>, usize, usize) {
     (out, hw, hh)
 }
 
-/// A texture array of `n` layers of 256x256 with mipmaps, filtered trilinear, clamped.
-unsafe fn layer_array(gl: &glow::Context, format: u32, n: u32) -> glow::Texture {
+/// A texture array of `n` layers of `side` x `side` with mipmaps, filtered trilinear, clamped.
+unsafe fn layer_array(gl: &glow::Context, format: u32, side: u32, n: u32) -> glow::Texture {
     unsafe {
         let t = gl.create_texture().expect("GL texture");
         gl.bind_texture(glow::TEXTURE_2D_ARRAY, Some(t));
@@ -1050,7 +1148,9 @@ unsafe fn layer_array(gl: &glow::Context, format: u32, n: u32) -> glow::Texture 
         for p in [glow::TEXTURE_WRAP_S, glow::TEXTURE_WRAP_T] {
             gl.tex_parameter_i32(glow::TEXTURE_2D_ARRAY, p, glow::CLAMP_TO_EDGE as i32);
         }
-        gl.tex_storage_3d(glow::TEXTURE_2D_ARRAY, LEVELS, format, 256, 256, n as i32);
+        let levels = side.trailing_zeros() as i32 + 1;
+        let s = side as i32;
+        gl.tex_storage_3d(glow::TEXTURE_2D_ARRAY, levels, format, s, s, n as i32);
         t
     }
 }
@@ -1352,12 +1452,14 @@ impl Glide {
             } else {
                 1.0
             };
-            let array = layer_array(gl, glow::RGBA8, LAYERS);
-            let alpha = layer_array(gl, glow::RG8, LAYERS);
             let max_layers = (gl
                 .get_parameter_i32(glow::MAX_ARRAY_TEXTURE_LAYERS)
                 .max(LAYERS as i32) as u32)
                 .min(MAX_LAYERS);
+            let sheets = [
+                Sheet::open(gl, SIDES[0], max_layers),
+                Sheet::open(gl, SIDES[1], LAYERS),
+            ];
             let depth_rb = gl.create_renderbuffer().expect("GL renderbuffer");
             gl.bind_renderbuffer(glow::RENDERBUFFER, Some(depth_rb));
             gl.renderbuffer_storage(
@@ -1388,9 +1490,7 @@ impl Glide {
                 locals: HashMap::new(),
                 drawers: Vec::new(),
                 swaps: 0,
-                array,
-                alpha,
-                layers: LAYERS,
+                sheets,
                 max_layers,
                 hd: Hd::open(gl),
                 aniso: 0.0,
@@ -1926,6 +2026,8 @@ impl Glide {
             gl.uniform_1_i32(u.tex_a.as_ref(), 1);
             gl.uniform_1_i32(u.tex.as_ref(), 0);
             gl.uniform_1_i32(u.tex_hd.as_ref(), 2);
+            gl.uniform_1_i32(u.big_a.as_ref(), 3);
+            gl.uniform_1_i32(u.big.as_ref(), 4);
             let aniso = (filter.max(1) as f32).min(self.aniso_max);
             if let Some(hd) = &mut self.hd {
                 gl.active_texture(glow::TEXTURE2);
@@ -1942,7 +2044,13 @@ impl Glide {
                     );
                 }
             }
-            for (k, t) in [(glow::TEXTURE1, self.alpha), (glow::TEXTURE0, self.array)] {
+            let [small, large] = &self.sheets;
+            for (k, t) in [
+                (glow::TEXTURE4, large.array),
+                (glow::TEXTURE3, large.alpha),
+                (glow::TEXTURE1, small.alpha),
+                (glow::TEXTURE0, small.array),
+            ] {
                 gl.active_texture(k);
                 gl.bind_texture(glow::TEXTURE_2D_ARRAY, Some(t));
                 if aniso != self.aniso && self.aniso_max > 1.0 {
@@ -2119,8 +2227,8 @@ impl Glide {
         let k = self.constant;
         let ch = |sh: u32| ((k >> sh & 0xff) as f32 / 255.0).to_bits();
         let konst = [ch(16), ch(8), ch(0), ch(24)];
-        // the combine units a byte each, then invert bits, texturing, the layer (12 bits: up to
-        // MAX_LAYERS) and the replacement's layer + 1, its size
+        // the combine units a byte each, then invert bits, texturing, the sheet, the layer (12
+        // bits: up to MAX_LAYERS) and the replacement's layer + 1, its size
         let bytes = |u: [u32; 5]| u[0] | u[1] << 8 | u[2] << 16 | u[3] << 24;
         if let Some(a) = self.tex.filter(|_| stale) {
             self.repalette(a);
@@ -2134,7 +2242,9 @@ impl Glide {
                 | (self.ac[4] & 1) << 1
                 | (tex.is_some() as u32) << 2
                 | (self.tex_alpha_zero as u32) << 3
-                | tex.map_or(0, |t| t.layer << 8 | t.hd.map_or(0, |l| l + 1) << 20),
+                | tex.map_or(0, |t| {
+                    (t.sheet as u32) << 4 | t.layer << 8 | t.hd.map_or(0, |l| l + 1) << 20
+                }),
             tex.map_or(0, |t| t.w | t.h << 10) | self.alpha_test.0 << 20 | self.alpha_test.1 << 24,
         ];
         // x y z r g b ooz a oow, then tmu 0: sow tow oow. Glide's s and t go 0..256 over the
@@ -2453,7 +2563,10 @@ impl Glide {
             let p = gl.map_buffer_range(glow::PIXEL_PACK_BUFFER, 0, len, glow::MAP_READ_BIT);
             if !p.is_null() {
                 // (a mapped buffer is aligned for floats)
-                f(std::slice::from_raw_parts(p as *const f32, (w * h) as usize));
+                f(std::slice::from_raw_parts(
+                    p as *const f32,
+                    (w * h) as usize,
+                ));
                 gl.unmap_buffer(glow::PIXEL_PACK_BUFFER);
             }
             gl.bind_buffer(glow::PIXEL_PACK_BUFFER, None);
@@ -2796,22 +2909,30 @@ impl Glide {
             _ => {
                 // what it overwrites in TMU memory is gone; then a free layer, or the one
                 // downloaded longest ago
-                self.textures
-                    .retain(|&a, t| a + t.bytes <= addr || addr + bytes <= a);
-                if self.textures.len() as u32 >= self.layers && self.layers < self.max_layers {
-                    self.grow(gl);
+                let sheets = &mut self.sheets;
+                self.textures.retain(|&a, t| {
+                    let keep = a + t.bytes <= addr || addr + bytes <= a;
+                    if !keep {
+                        sheets[t.sheet].layers.give(t.layer);
+                    }
+                    keep
+                });
+                let sheet = sheet_for(w, h);
+                let layers = &self.sheets[sheet].layers;
+                if layers.free.is_empty() && layers.n < self.max_layers {
+                    self.grow(gl, sheet);
                 }
-                let layer = (0..self.layers)
-                    .find(|l| self.textures.values().all(|t| t.layer != *l))
-                    .unwrap_or_else(|| {
-                        let (&a, t) = self.textures.iter().min_by_key(|t| t.1.stamp).unwrap();
-                        let l = t.layer;
-                        self.textures.remove(&a);
-                        l
-                    });
+                let layer = self.sheets[sheet].layers.take().unwrap_or_else(|| {
+                    let old = self.textures.iter().filter(|t| t.1.sheet == sheet);
+                    let (&a, t) = old.min_by_key(|t| t.1.stamp).unwrap();
+                    let l = t.layer;
+                    self.textures.remove(&a);
+                    l
+                });
                 self.textures.insert(
                     addr,
                     Texture {
+                        sheet,
                         layer,
                         w,
                         h,
@@ -2904,8 +3025,6 @@ impl Glide {
         stage(t, 0, h - 1, &px);
     }
 
-    /// Twice the layers (all textures in use, TMU memory not full): new arrays, every texture
-    /// uploaded again from its staged texels at its next draw.
     /// Its TMU memory, taken out (the GL objects of the textures go with the context).
     fn take_tmu(&mut self) -> Tmu {
         Tmu {
@@ -2918,17 +3037,18 @@ impl Glide {
 
     /// The TMU memory of the screen before: its textures go up again when next drawn with.
     fn restore_tmu(&mut self, gl: &glow::Context, tmu: Tmu) {
-        let used = tmu
-            .textures
-            .values()
-            .map(|t| t.layer + 1)
-            .max()
-            .unwrap_or(0);
         self.textures = tmu.textures;
-        while self.layers < used.min(self.max_layers) {
-            self.grow(gl);
+        for k in 0..self.sheets.len() {
+            let of = |t: &&Texture| t.sheet == k;
+            let used = self.textures.values().filter(of).map(|t| t.layer + 1).max();
+            while self.sheets[k].layers.n < used.unwrap_or(0).min(self.max_layers) {
+                self.grow(gl, k);
+            }
+            let layers = &mut self.sheets[k].layers;
+            self.textures
+                .retain(|_, t| t.sheet != k || t.layer < layers.n);
+            layers.only(self.textures.values().filter(of).map(|t| t.layer));
         }
-        self.textures.retain(|_, t| t.layer < self.layers);
         for t in self.textures.values_mut() {
             t.pending = Some((0, t.h - 1));
             // the replacements' array is new: found again at the next download
@@ -2939,47 +3059,63 @@ impl Glide {
         self.palette_stamp = tmu.palette_stamp;
     }
 
-    fn grow(&mut self, gl: &glow::Context) {
+    /// Twice the layers of a sheet (all in use, TMU memory not full): new arrays, every texture
+    /// uploaded again from its staged texels at its next draw.
+    fn grow(&mut self, gl: &glow::Context, sheet: usize) {
         self.flush(gl);
-        let n = (self.layers * 2).min(self.max_layers);
-        log!("glide: texture array grows to {n} layers");
+        let s = &mut self.sheets[sheet];
+        let n = (s.layers.n * 2).min(self.max_layers);
+        log!(
+            "glide: texture array of {0}x{0} grows to {n} layers",
+            s.side
+        );
+        s.delete(gl);
         unsafe {
-            gl.delete_texture(self.array);
-            gl.delete_texture(self.alpha);
-            self.array = layer_array(gl, glow::RGBA8, n);
-            self.alpha = layer_array(gl, glow::RG8, n);
+            s.array = layer_array(gl, glow::RGBA8, s.side, n);
+            s.alpha = layer_array(gl, glow::RG8, s.side, n);
         }
-        self.layers = n;
+        s.layers.grow(n);
         // the filter is set on the new arrays at the next draw
         self.aniso = 0.0;
-        for t in self.textures.values_mut() {
+        for t in self.textures.values_mut().filter(|t| t.sheet == sheet) {
             t.pending = Some((0, t.h - 1));
         }
     }
 
-    /// Upload the rows of the texture at `addr` downloaded since its last upload into its
-    /// layer, what was batched before drawn first (with the old texels).
+    /// The texture at `addr` about to be drawn with: the rows downloaded since its last upload
+    /// go into its layer, what was batched before drawn first (with the old texels). All other
+    /// textures waiting go up along with it: one at a time, each between two draws, cost a
+    /// driver that waits for the draws before (or copies the array) that much for every one
+    /// (a level's start: hundreds, seconds on an AMD card, issue #2).
     fn commit(&mut self, gl: &glow::Context, addr: u32) {
-        let Some(t) = self.textures.get_mut(&addr) else {
+        if self.textures.get(&addr).is_none_or(|t| t.pending.is_none()) {
+            return;
+        }
+        self.flush(gl);
+        for (&a, t) in &mut self.textures {
+            // (one of a palette format may be converted again when it is drawn with)
+            if a == addr || !paletted(t.format) {
+                Self::upload(gl, &self.sheets[t.sheet], t);
+            }
+        }
+    }
+
+    /// The rows of a texture downloaded since its last upload into its layer.
+    fn upload(gl: &glow::Context, sheet: &Sheet, t: &mut Texture) {
+        let Some((r0, r1)) = t.pending.take() else {
             return;
         };
-        let Some((r0, r1)) = t.pending else { return };
-        if !self.batch.is_empty() {
-            self.flush(gl);
-        }
-        let t = self.textures.get_mut(&addr).unwrap();
-        t.pending = None;
         let (w, h, layer) = (t.w as usize, t.h as usize, t.layer);
         let rows = r0 as usize * w..(r1 as usize + 1) * w;
         unsafe {
             for (tex, format, px) in [
                 (
-                    self.array,
+                    sheet.array,
                     glow::RGBA,
                     &t.staged[rows.start * 4..rows.end * 4],
                 ),
                 (
-                    self.alpha,
+                    sheet.alpha,
                     glow::RG,
                     &t.staged_alpha[rows.start * 2..rows.end * 2],
                 ),
@@ -3003,12 +3139,12 @@ impl Glide {
             // layer's: with hundreds of textures downloaded at a mission's start that took the
             // driver down)
             for (tex, format, ch, px) in [
-                (self.array, glow::RGBA, 4, &t.staged),
-                (self.alpha, glow::RG, 2, &t.staged_alpha),
+                (sheet.array, glow::RGBA, 4, &t.staged),
+                (sheet.alpha, glow::RG, 2, &t.staged_alpha),
             ] {
                 gl.bind_texture(glow::TEXTURE_2D_ARRAY, Some(tex));
                 let (mut px, mut lw, mut lh) = (px[..w * h * ch].to_vec(), w, h);
-                for level in 1..LEVELS {
+                for level in 1.. {
                     if lw == 1 && lh == 1 {
                         break;
                     }
@@ -3048,7 +3184,7 @@ impl Glide {
         let fbos = self.local(gl).copy;
         let Some(hd) = &mut self.hd else { return };
         let t = &self.textures[&addr];
-        let (layer, w, h) = (t.layer, t.w, t.h);
+        let (array, layer, w, h) = (self.sheets[t.sheet].array, t.layer, t.w, t.h);
         let img = super::hd::find(key, w, rows.1 - rows.0 + 1, original);
         let whole = rows == (0, h - 1);
         let hd_layer = match (t.hd, &img) {
@@ -3075,14 +3211,14 @@ impl Glide {
                 self.textures.get_mut(&addr).unwrap().hd = Some(l);
                 // the rest of the page as it is
                 if !whole {
-                    hd.scale_up(gl, fbos, self.array, layer, l, w, (0, h - 1));
+                    hd.scale_up(gl, fbos, array, layer, l, w, (0, h - 1));
                 }
                 l
             }
         };
         match img {
             Some(img) => hd.put(gl, hd_layer, rows.0, &img),
-            None => hd.scale_up(gl, fbos, self.array, layer, hd_layer, w, rows),
+            None => hd.scale_up(gl, fbos, array, layer, hd_layer, w, rows),
         }
     }
 }
@@ -3222,8 +3358,9 @@ fn sst_win_close(_: &mut Cpu) -> u32 {
         for m in [g.ms_glow.take(), g.ms_cover.take()].into_iter().flatten() {
             gl.delete_renderbuffer(m);
         }
-        gl.delete_texture(g.array);
-        gl.delete_texture(g.alpha);
+        for s in &g.sheets {
+            s.delete(gl);
+        }
         *TMU.lock().unwrap_or_else(|e| e.into_inner()) = Some(g.take_tmu());
     });
     *GLIDE.lock().unwrap_or_else(|e| e.into_inner()) = None;
@@ -4396,7 +4533,28 @@ pub fn proc_address(name: &str) -> u32 {
 
 #[cfg(test)]
 mod tests {
-    use super::half;
+    use super::{Layers, half, sheet_for};
+
+    #[test]
+    fn layers_are_taken_and_given_back() {
+        let mut l = Layers::new(2);
+        assert_eq!([l.take(), l.take(), l.take()], [Some(0), Some(1), None]);
+        l.grow(4);
+        assert_eq!([l.take(), l.take(), l.take()], [Some(2), Some(3), None]);
+        l.give(1);
+        assert_eq!([l.take(), l.take()], [Some(1), None]);
+        // the screen opened again: those of the textures kept are taken
+        l.only([0, 2].into_iter());
+        assert_eq!([l.take(), l.take(), l.take()], [Some(1), Some(3), None]);
+    }
+
+    #[test]
+    fn small_textures_apart() {
+        assert_eq!(sheet_for(16, 16), 0);
+        assert_eq!(sheet_for(64, 8), 0);
+        assert_eq!(sheet_for(8, 128), 1);
+        assert_eq!(sheet_for(256, 256), 1);
+    }
 
     #[test]
     fn half_averages_boxes() {

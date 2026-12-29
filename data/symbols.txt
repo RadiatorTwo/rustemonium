@@ -1,7 +1,9 @@
 # What is known about the game, by address of the reference version (hex): name and a short
 # description; "?" marks a guess. Only addresses, names and descriptions: nothing of the EXE.
 0x4236d0 frame_wait  wait_until(last + 33): the game's fixed 30 frames a second (catch-up without waiting while 0x4702c0 counts skipped frames below 30)
-0x4372d0 now_ms  the game's clock: RDTSC since start divided by its cycles per ms, measured once with Sleep(1000) (0x60bf54)
+0x4372d0 now_ms  the game's clock: RDTSC since start divided by its cycles per ms, measured once with Sleep(1000) (0x60bf54); hooked (frames.rs `clock`)
+0x40bbb0 time_of_day_ms  the game's other clock: ms since its first call, by the C runtime's ftime (0x45c2b0, GetLocalTime). The loading screen (0x415cb0), the map and level's end (0x4401c0), the main menu, the password screen and the demo start their waits with it and go on with now_ms. Hooked, as now_ms: both the guest's clock
+0x415cb0 loading_screen  before a level (0x415e50 loads, a step a call), a turning figure at 30 frames a second (frame_wait returns to 0x415df6)
 0x437360 wait_until  Sleep until now_ms reaches the argument; returns now_ms
 0x45a210 demo_loop  the demo (the main menu left alone): 682 level frames paced by wait_until(0x81512c + 33/34) (returns to 0x45a280), until a key; 0x81512c the last frame's time, 0x815130 a frame counter
 0x423730 main_loop  each pass: level_frame (returns to 0x42393e), the sound queue (0x455740), 0x45a410, frame_wait (returns to 0x4239aa)

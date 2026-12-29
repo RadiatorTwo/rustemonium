@@ -22,6 +22,8 @@ pub fn all() -> Vec<(u32, Hook)> {
         (crate::pad::JOY_INIT, crate::pad::joy_init),
         (crate::pad::JOY_READ, crate::pad::joy_read),
         (crate::pad::PLAY_VIDEO, crate::pad::play_video),
+        (frames::NOW_MS, frames::clock),
+        (frames::TIME_OF_DAY_MS, frames::clock),
         (frames::FRAME_WAIT, frames::frame_wait),
         (frames::WAIT_UNTIL, frames::wait_until),
         (frames::LEVEL_PICTURE, frames::level_picture),

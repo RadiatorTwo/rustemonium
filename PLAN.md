@@ -251,6 +251,26 @@ to recomp_kit 1b75d98 on 2026-12-23: all of `crates/` as there, but for `Launche
       handles), built the same way. Checked: the Windows package of the run by hand in Skull
       Fortress, with a double jump (scripted). Not checked: the Linux package started
 
+- [ ] pauses and stutters (issue #2, 2026-12-29; the reporter's log: 0.1.1, RX 6600, 120 Hz).
+      Three causes:
+      1. 13-18 s before each level, map and menu: the game has two clocks, the time of day
+         (0x40bbb0) and RDTSC (0x4372d0). Its loading screen, map and level's end start their
+         wait with the first and go on with the second. RDTSC stands still in the pause and in
+         F10, the time of day did not: all the time spent in menus was waited again at every
+         change of screen (in the log 14.45 s + 0.85 ms for each second played, within 10 ms).
+         Now both are the guest's clock (`frames::clock`). Checked, 0.1.1 against now: 10 s in
+         F10, then New Game 11.0 -> 0.13 s; 12 s in the pause on the map, then into a level
+         13.0 -> 0.20 s; without a menu 1.05 -> 0.14 s; before the main menu 2.0 -> 0.12 s.
+      2. 2-4 s at a level's start and short ones in a level: textures of 16x16 lay in layers of
+         256x256, a gigabyte at 2048 layers, uploaded one by one between the draws. Now an array
+         of 64x64 for the small ones (67 MB, all its layers from the start), all waiting go up
+         together (`commit`; Fungus Grotto's first 20 s: draws interrupted 172 times instead of
+         1103), free layers from a list. Checked: the picture as 0.1.1's (menu, map, Fungus
+         Grotto, after the pause; `--filter=0` runs). Not checked: an AMD card. On the NVIDIA
+         one here these pauses never showed, so this part is open until the reporter has tried it.
+      3. after each long picture the next came up to 63 ms apart: the pace took it for the
+         pictures' cost (`mean_cost`).
+
 ## Open
 
 - The game's default keys (table 0x472140, no `KbdControls` in the registry): A/S left/right,
@@ -294,8 +314,9 @@ to recomp_kit 1b75d98 on 2026-12-23: all of `crates/` as there, but for `Launche
   held. user32 now folds a repeat into the pending WM_KEYDOWN's repeat count and keeps one
   pending WM_MOUSEMOVE, as Windows does (`fold_repeat`, `push_move`). A candidate for
   recomp_kit too (ask).
-- The game's only clock is RDTSC (`now_ms` 0x4372d0, calibrated with Sleep(1000)); it
-  imports no GetTickCount, timeGetTime or QPC. The settings menu held only those clocks back,
+- The game's clocks are RDTSC (`now_ms` 0x4372d0, calibrated with Sleep(1000)) and the time of
+  day (0x40bbb0, GetLocalTime; both hooked since issue #2); it imports no GetTickCount,
+  timeGetTime or QPC. The settings menu held only those clocks back,
   so RDTSC ran on through F10 (and a savestate did not put it back). RDTSC now reads the
   guest clock (`recomp::rt::set_rdtsc_clock`, set to `kernel32::guest_ns` in run.rs). A
   candidate for recomp_kit too (ask).

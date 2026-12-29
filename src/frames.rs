@@ -46,8 +46,11 @@ use win32::platform::{frame_limit, guest_call, hold_turn, input_clock, mem, user
 pub const FRAME_WAIT: Us = Us(0x4236d0);
 /// Where the game's loop goes on after `FRAME_WAIT` (its other callers keep their own wait).
 const LOOP_WAIT_RETURN: Us = Us(0x4239aa);
-/// The game's time (ms, RDTSC).
-const NOW_MS: Us = Us(0x4372d0);
+/// The game's time (ms): RDTSC, its rate measured at the first call with Sleep(1000).
+pub const NOW_MS: Us = Us(0x4372d0);
+/// The game's other clock (ms since its first call): the time of day (the C runtime's ftime,
+/// GetLocalTime).
+pub const TIME_OF_DAY_MS: Us = Us(0x40bbb0);
 /// Waits until the game's time reaches the argument (cdecl); returns the game's time.
 pub const WAIT_UNTIL: Us = Us(0x437360);
 /// Where the demo's loop (0x45a210: a level played by itself for 682 frames, until a key)
@@ -164,6 +167,18 @@ pub fn place() -> &'static str {
 /// A picture between logic frames is being drawn.
 pub fn in_picture() -> bool {
     PICTURE.load(Ordering::Relaxed)
+}
+
+/// Both clocks of the game: the guest's, which stands still while a menu is open.
+///
+/// The loading screen (0x415cb0), the map and the level's end (0x4401c0) and the menus take
+/// their start from `TIME_OF_DAY_MS` and wait by `NOW_MS` for 33 ms later (`FRAME_WAIT`): as
+/// long as the first is ahead of the second. That was a second (`NOW_MS`'s Sleep), more by the
+/// error of the rate measured (0.9 ms a second), and all the time spent in the pause and in
+/// F10, where only the time of day ran on: 15 s before every level (issue #2).
+pub fn clock(c: &mut Cpu) {
+    skip(c);
+    c.r[EAX] = win32::platform::kernel32::guest_ms();
 }
 
 fn return_address(c: &Cpu) -> u32 {
@@ -323,20 +338,12 @@ fn wait(c: &mut Cpu, kind: Loop) {
         let d = t.elapsed();
         drawing += d;
         pictures += 1;
-        // the cost's running mean (an eighth of each new one), without the wait for the turn
-        // (a picture much longer than a logic frame is an outlier, the first after loading: the
-        // main menu's first took a second, and the pictures were paced a second apart, the pace
-        // set by their cost, for several seconds)
-        let cost = (d.as_nanos() as u64)
-            .saturating_sub(PACED.load(Ordering::Relaxed) - paced)
-            .min(2 * LOGIC.frame_time().as_nanos() as u64);
-        let old = PICTURE_COST.load(Ordering::Relaxed);
-        let new = if old == 0 {
-            cost
-        } else {
-            old - old / 8 + cost / 8
-        };
-        PICTURE_COST.store(new, Ordering::Relaxed);
+        // without the wait for the turn
+        let cost = (d.as_nanos() as u64).saturating_sub(PACED.load(Ordering::Relaxed) - paced);
+        PICTURE_COST.store(
+            mean_cost(PICTURE_COST.load(Ordering::Relaxed), cost),
+            Ordering::Relaxed,
+        );
     };
     // a frame whose pictures would all come after the next one is due still shows one
     let late = LOGIC
@@ -385,11 +392,7 @@ fn picture(c: &mut Cpu) {
         }
     }
     let shown = PACER.next_shown();
-    let alpha = if no_tween() {
-        None
-    } else {
-        LOGIC.alpha(shown)
-    };
+    let alpha = if no_tween() { None } else { LOGIC.alpha(shown) };
     crate::pictures::place(alpha);
     let placed = logging().then(crate::pictures::sample);
     PICTURE.store(true, Ordering::Relaxed);
@@ -435,11 +438,7 @@ fn menu_picture(c: &mut Cpu) {
     let t1 = Instant::now();
     win32::platform::heap_keep(true);
     let shown = PACER.next_shown();
-    let alpha = if no_tween() {
-        None
-    } else {
-        LOGIC.alpha(shown)
-    };
+    let alpha = if no_tween() { None } else { LOGIC.alpha(shown) };
     *MENU_ALPHA.lock().unwrap() = alpha;
     MENU_CALL.store(0, Ordering::Relaxed);
     PICTURE.store(true, Ordering::Relaxed);
@@ -533,6 +532,20 @@ pub fn pause_wait(c: &mut Cpu) {
 
 /// What a picture takes to draw (ns, a running mean), its wait for its turn left out.
 static PICTURE_COST: AtomicU64 = AtomicU64::new(0);
+/// The pictures' mean cost (ns) after one of `cost`: an eighth of each new one. A picture far
+/// above the mean is an outlier (the first after loading, one that uploads a level's textures)
+/// and counts as twice the mean: the pace is set by the cost, and after each the next pictures
+/// came 63, 40 and 36 ms apart. A lasting change is followed within some 20 pictures.
+fn mean_cost(mean: u64, cost: u64) -> u64 {
+    /// the first picture's, at most
+    const FIRST: u64 = 4_000_000;
+    if mean == 0 {
+        cost.min(FIRST)
+    } else {
+        mean - mean / 8 + cost.min(2 * mean) / 8
+    }
+}
+
 /// Time (ns) waited for the swaps' turns (`before_shown`).
 static PACED: AtomicU64 = AtomicU64::new(0);
 
@@ -655,5 +668,21 @@ fn log(frame: u64, pictures: u32, drawing: Duration, logic: Duration) {
             eprintln!("frames {frame}: turns of {line}");
         }
         *s = (0, Duration::ZERO, Duration::ZERO, Duration::ZERO, 0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::mean_cost;
+
+    #[test]
+    fn an_outlier_does_not_set_the_pace() {
+        // the first after loading took 4 s
+        assert_eq!(mean_cost(0, 4_000_000_000), 4_000_000);
+        // one later: the mean of 2 ms hardly moves
+        assert!(mean_cost(2_000_000, 4_000_000_000) < 2_300_000);
+        // lasting: followed
+        let mean = (0..20).fold(2_000_000, |m, _| mean_cost(m, 8_000_000));
+        assert!((6_500_000..=8_000_000).contains(&mean), "{mean}");
     }
 }
