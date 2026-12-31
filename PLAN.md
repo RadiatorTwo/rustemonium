@@ -254,6 +254,11 @@ to recomp_kit 1b75d98 on 2026-12-23: all of `crates/` as there, but for `Launche
       same commit, scripted: 12 s in the pause on the map, then Fungus Grotto (0.2 s), pause
       there, music. Not checked: the Linux package started. From now on one GitHub build for a
       release, the tag's: test the local release build before it
+- [x] release 0.1.3 on 2026-12-31 (the player on moving platforms, the black rim of half
+      transparent keyed textures). Checked before the tag, on the local release build of the
+      same sources: the workflow's tests (`cargo test --release --locked --workspace`, the
+      launcher's), the program started to the main menu; the platforms by the user on the
+      build before the version's change. Not checked: the Linux build and package
 
 - [ ] pauses and stutters (issue #2, 2026-12-29; the reporter's log: 0.1.1, RX 6600, 120 Hz).
       Three causes:
