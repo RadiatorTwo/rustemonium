@@ -258,7 +258,9 @@ to recomp_kit 1b75d98 on 2026-12-23: all of `crates/` as there, but for `Launche
       transparent keyed textures). Checked before the tag, on the local release build of the
       same sources: the workflow's tests (`cargo test --release --locked --workspace`, the
       launcher's), the program started to the main menu; the platforms by the user on the
-      build before the version's change. Not checked: the Linux build and package
+      build before the version's change. After it (one build, the tag's): the Windows package's
+      files, its program started with the game files to the main menu. Not checked: the Linux
+      package started
 
 - [ ] pauses and stutters (issue #2, 2026-12-29; the reporter's log: 0.1.1, RX 6600, 120 Hz).
       Three causes:
