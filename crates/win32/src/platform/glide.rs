@@ -662,7 +662,7 @@ uniform ivec2 clamp_st;
 uniform int chroma;
 uniform vec3 key;
 uniform int linear_filter;
-uniform int edge;      // how the chroma key's soft edge is applied (see `flush`)
+uniform int edge;      // how the chroma key's soft edge is applied (see `set_blend`)
 uniform int depth_mode;   // 0 off, 1 z-buffer (ooz), 2 w-buffer (1/oow)
 uniform int fog_mode;     // grFogMode: 1 iterated alpha, 2 table, | 0x100 mult2, | 0x200 add2
 uniform vec3 fog_color;
@@ -871,9 +871,16 @@ void main() {
         else if ((fog_mode & 0x200) != 0) c = f * fog_color;
         else c = mix(c, fog_color, f);
     }
-    color = vec4(c, a);
+    // the picture below is scaled by the alpha (edge 4: the colour too, 5: the colour as it
+    // is): the colour by its share here, and the picture by more the less the texel covers
+    float share = 1.0;
+    if (edge >= 4) {
+        share = (edge == 4 ? a : 1.0) * cover;
+        a = mix(1.0, a, cover);
+    }
+    color = vec4(c * share, a);
     // blended like the colour (its alpha the factor): an effect's coverage, 0 for the rest
-    glow_mask = vec4(glow, 0.0, 0.0, a);
+    glow_mask = vec4(glow * share, 0.0, 0.0, a);
     cover_mask = vec4(cover == 2 ? 1.0 : cover == 1 ? a : 0.0, 0.0, 0.0, 1.0);
 }
 "#;
@@ -919,12 +926,20 @@ unsafe fn set_blend(
         let opaque = src == glow::ONE && dst == glow::ZERO;
         let soft = s.chroma && s.linear;
         // the soft chroma key edge: 0 cut at half, 1 alpha = cover (blending turned on for
-        // it), 2 alpha *= cover, 3 rgb *= cover (additive). Untextured vertices have a
-        // cover of 1, which leaves them as they are.
+        // it), 2 alpha *= cover, 3 rgb *= cover (additive), 4 and 5 the picture below times the
+        // alpha (Pandemonium's half transparent clouds: colour * alpha + picture * alpha): a
+        // smaller alpha would darken the picture at the edge (a black rim), so the colour goes
+        // out times its factor (4 the alpha, 5 one) and the cover, the alpha rises to 1 as
+        // the cover falls, blended ONE, SRC_ALPHA. Untextured vertices have a cover of 1, which
+        // leaves them as they are.
         let edge = if !soft {
             0
         } else if opaque {
             1
+        } else if dst == glow::SRC_ALPHA && src == glow::SRC_ALPHA {
+            4
+        } else if dst == glow::SRC_ALPHA && src == glow::ONE {
+            5
         } else if src == glow::SRC_ALPHA || dst == glow::ONE_MINUS_SRC_ALPHA {
             2
         } else if src == glow::ONE && dst == glow::ONE {
@@ -952,6 +967,8 @@ unsafe fn set_blend(
             gl.enable(glow::BLEND);
             if edge == 1 {
                 gl.blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA);
+            } else if edge >= 4 {
+                gl.blend_func(glow::ONE, glow::SRC_ALPHA);
             } else {
                 gl.blend_func(src, dst);
             }

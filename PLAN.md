@@ -250,6 +250,10 @@ to recomp_kit 1b75d98 on 2026-12-23: all of `crates/` as there, but for `Launche
 - [x] release 0.1.1 on 2026-12-23 (the double jump, even pictures after a pause, the launcher's
       handles), built the same way. Checked: the Windows package of the run by hand in Skull
       Fortress, with a double jump (scripted). Not checked: the Linux package started
+- [x] release 0.1.2 on 2026-12-29 (issue #2). Checked: the Windows package of a run by hand of the
+      same commit, scripted: 12 s in the pause on the map, then Fungus Grotto (0.2 s), pause
+      there, music. Not checked: the Linux package started. From now on one GitHub build for a
+      release, the tag's: test the local release build before it
 
 - [ ] pauses and stutters (issue #2, 2026-12-29; the reporter's log: 0.1.1, RX 6600, 120 Hz).
       Three causes:
@@ -270,8 +274,27 @@ to recomp_kit 1b75d98 on 2026-12-23: all of `crates/` as there, but for `Launche
          one here these pauses never showed, so this part is open until the reporter has tried it.
       3. after each long picture the next came up to 63 ms apart: the pace took it for the
          pictures' cost (`mean_cost`).
+- [x] black rim around half transparent keyed textures (2026-12-31; reported: the clouds to
+      jump on in Dragoon Skyfort, password AJIAAINO; the map's tree while it fades in had it
+      too). They are drawn colour * alpha + picture * alpha (grAlphaBlendFunction 1, 1, alpha
+      128), and the chroma key's soft edge lowered the alpha with the texel's cover: the picture
+      below went to black where the texel covers little. Now such primitives go out
+      premultiplied (`set_blend` edge 4 and 5: colour times its factor and the cover, the alpha
+      rising to 1 as the cover falls, blended ONE, SRC_ALPHA). The texture itself has no dark
+      texels (`--dump-textures`); with "Original" textures there was no rim (no soft edge).
+      Checked: screenshots before and after of the level's first cloud and of the map's tree
+      (scripted: the password typed as letters, S to the level, Space, S in the level). Not
+      checked: the clouds further into the level (the script dies at the first spikes), other
+      levels. Blends seen on the map and in this level: (4,0), (4,4), (1,5), (1,1); any other
+      with a soft edge still cuts at half cover (edge 0)
 
 ## Open
+
+- glide.rs, the fragment shader: `main`'s `float cover` hides the uniform `int cover`, so the
+  last line (`cover_mask`) compares the texel's cover, not the uniform: what `fill_holes`
+  reads is wrong (not used by this game, so not changed or checked here; recomp_kit).
+- Not in recomp_kit yet: the soft edge for blends with the picture times the alpha
+  (`set_blend` edge 4 and 5, 2026-12-31).
 
 - The game's default keys (table 0x472140, no `KbdControls` in the registry): A/S left/right,
   Space jump, Ctrl fire, Z special, X switch player, PgUp/X up/down, Enter, F1, NumLock, Esc.
