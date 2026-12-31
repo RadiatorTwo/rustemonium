@@ -275,7 +275,9 @@ pub fn menu_frame(c: &mut Cpu) {
 }
 
 /// The players drawn: in the main menu's logic frame their places noted, in its pictures put
-/// between the last two frames.
+/// between the last two frames; in a level's picture those on path objects (moving platforms)
+/// put between the frames in the level, now that the picture's tree has written the objects'
+/// matrix records.
 pub fn draw_players(c: &mut Cpu) {
     if MENU.load(Ordering::Relaxed) && !in_picture() {
         let call = MENU_CALL.fetch_add(1, Ordering::Relaxed);
@@ -283,6 +285,14 @@ pub fn draw_players(c: &mut Cpu) {
     } else if MENU_PICTURE.load(Ordering::Relaxed) {
         let call = MENU_CALL.fetch_add(1, Ordering::Relaxed);
         crate::pictures::menu_place(call, *MENU_ALPHA.lock().unwrap());
+    } else {
+        // (after the level's tree: the matrix records are this picture's)
+        if in_picture() {
+            crate::pictures::place_riders();
+        }
+        if logging() {
+            *RIDER.lock().unwrap() = crate::pictures::sample_rider();
+        }
     }
     call_original(c, DRAW_PLAYERS.at());
 }
@@ -315,6 +325,10 @@ fn wait(c: &mut Cpu, kind: Loop) {
     let logic = LAST.lock().unwrap().map_or(Duration::ZERO, |t| t.elapsed());
     if kind == Loop::Level {
         crate::pictures::noted(f);
+        if logging() {
+            let rider = RIDER.lock().unwrap().clone();
+            logic_log(f, &format!("{rider} | {}", crate::pictures::paths_noted()));
+        }
     }
     let mut pictures = 0u32;
     let mut drawing = Duration::ZERO;
@@ -401,7 +415,9 @@ fn picture(c: &mut Cpu) {
     hold_turn(false);
     PICTURE.store(false, Ordering::Relaxed);
     if let Some(placed) = placed {
-        picture_log(shown, alpha, &placed);
+        let rider = RIDER.lock().unwrap().clone();
+        let paths = crate::pictures::paths_drawn();
+        picture_log(shown, alpha, &format!("{placed} | {rider} | {paths} |"));
     }
     // blocks the picture took or gave back (Glide opened again after the game's pause): as
     // they were
@@ -596,6 +612,18 @@ static PLACES_LOG: LazyLock<Option<Mutex<std::fs::File>>> = LazyLock::new(|| {
 
 fn logging() -> bool {
     PLACES_LOG.is_some()
+}
+
+/// For the places log: the player in control as `draw_players` last found it
+/// (`pictures::sample_rider`), in a logic frame or in a picture.
+static RIDER: Mutex<String> = Mutex::new(String::new());
+
+/// A logic frame's line of the places log: "logic", the frame, then what it left.
+fn logic_log(frame: u64, text: &str) {
+    use std::io::Write;
+    if let Some(f) = PLACES_LOG.as_ref() {
+        let _ = writeln!(f.lock().unwrap(), "logic {frame} {text}");
+    }
 }
 
 fn picture_log(shown: Instant, alpha: Option<u32>, placed: &str) {

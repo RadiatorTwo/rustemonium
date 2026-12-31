@@ -287,6 +287,30 @@ to recomp_kit 1b75d98 on 2026-12-23: all of `crates/` as there, but for `Launche
       checked: the clouds further into the level (the script dies at the first spikes), other
       levels. Blends seen on the map and in this level: (4,0), (4,4), (1,5), (1,1); any other
       with a soft edge still cuts at half cover (edge 0)
+- [x] the player shook back and forth while standing on a moving platform (reported
+      2026-12-31). Not reproduced here: the start of Dragoon Skyfort has five path objects (kind 9)
+      and none moves (`--places-log`), a moving platform is too far into a level for scripted
+      input. From the game's code: a player on a platform has its place in the frame of the
+      platform's path object (`[player + 0x84]`, a kind 9 node below the platform's kind 0
+      object), `draw_players` puts it through that object's matrix record, which the level's
+      tree writes (`matrix_record`) before the players are drawn. The tree also carries a
+      player in the air (flag 0x400) over a platform's path (0x413dba): it keeps the player's
+      height in the level when the record moved up. In a picture the record goes from the
+      newest frame's place back to the mixed one, so that ran for platforms going down
+      instead of up: the player was drawn at the newest frame's height over a platform drawn
+      between frames, off by the platform's step 30 times a second. Changed (pictures.rs
+      `place_riders`, from `frames::draw_players`): in a picture a player on a path object is
+      put between the places in the level the last two logic frames drew it at, after the
+      picture's tree, through the record as it is then; so its place no longer depends on what
+      the picture's tree does with the record or with the player (also a record the tree does
+      not write in a picture, and stepping on and off, where the two frames' places are in
+      different frames and were mixed as they were). Checked: unit tests of the arithmetic;
+      a level without platforms as before (the walk in Dragoon Skyfort: every picture moves
+      the player); on a platform by the user (2026-12-31): gone. Which of the two (the height
+      kept, or a record not written in a picture) it was while standing was not measured.
+      `--places-log=file` now shows per picture the player's flags, its path
+      object, its place there, the record's place and the player's place in the level (after
+      the second `|`), per logic frame the same and the path objects that moved
 
 ## Open
 
@@ -306,9 +330,11 @@ to recomp_kit 1b75d98 on 2026-12-23: all of `crates/` as there, but for `Launche
   shown); New Game from the pause not played on yet.
 - Main menu: the mouse could choose New Game / Password (the game has no mouse there).
 - Pictures between frames: turns of more than 150° in a frame still step (rare: ~0.01 a
-  frame in the demo). Kinds 3 and 9 were not seen in a level yet (only Skull Fortress and the
-  map checked): a player riding a kind 9 (0x413dba puts the player's place into the
-  platform's frame and back) is not checked between frames. Measured in the demo (all
+  frame in the demo). Kinds 3 and 9: Dragoon Skyfort has kind 9 (path objects, none moving
+  at its start); a player on a moving one is put between frames in the level (`place_riders`,
+  see above). Kind 3 (a section, `[view + 0x88]`) moves the
+  camera by its record's step after the camera's matrix is built (0x413c85): in a picture
+  that has no effect. Measured in the demo (all
   pictures, blocks of 16 pixels that change only across logic frames, `stepmap2.py`): nothing
   in the level steps. Not measured: later levels and bosses, the password screen, a level's
   end.

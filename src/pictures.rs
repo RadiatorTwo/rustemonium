@@ -19,6 +19,16 @@
 //!   +0x50 when +0x4c is 0x10000, else a quaternion there. Their children (`[player + 8]`, a
 //!   tree drawn by 0x40fa90 like the level's) are the body's parts: their quaternions are the
 //!   animation.
+//! - A player on a path object (`[player + 0x84]`, a moving platform's: `rider_record`) has its
+//!   place in that object's frame, the matrix record the level's tree writes
+//!   (`matrix_record`), and is drawn through it. The tree also carries a player in the air
+//!   over a platform (kind 9 at 0x413dba: it keeps the player's height when the record moved
+//!   up). In a picture the record moves from the newest frame's place back to the mixed one,
+//!   so that ran the wrong way round, and a record the picture's tree does not write again
+//!   stayed the newest frame's under a platform drawn between frames: the player shook against
+//!   the platform by its step, 30 times a second. So a player on a path object is put between
+//!   the places in the level the last two logic frames drew it at, after the picture's tree
+//!   (`place_riders`), whatever the record is by then.
 //! - Jumps (`MAX_STEP`, `MAX_TURN`) are not mixed. A camera left where the newest frame put it
 //!   while the player was drawn between frames made the player jump ahead and slide back.
 
@@ -72,6 +82,16 @@ struct Pose {
     at_offset: u32,
     at: [i32; 3],
     rot: Rot,
+    /// a player on a path object: that one's matrix record and the player's place in the level
+    /// (`at` is in the record's frame)
+    on: Option<(u32, [i32; 3])>,
+}
+
+impl Pose {
+    /// The place in the level.
+    fn world(&self) -> [i32; 3] {
+        self.on.map_or(self.at, |on| on.1)
+    }
 }
 
 /// How an object is turned.
@@ -89,6 +109,55 @@ enum Rot {
 
 /// A player's +0x4c when it is turned by angles, not by a quaternion (0x40c020).
 const PLAYER_ANGLES: i32 = 0x10000;
+
+/// A matrix record (`matrix_record` 0x414730): the rotation's rows at +0, +0xc, +0x18
+/// (4096 = 1), the place at +0x24.
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Frame {
+    rot: [[i32; 3]; 3],
+    at: [i32; 3],
+}
+
+impl Frame {
+    fn read(rec: u32) -> Frame {
+        let m = mem();
+        let d = |a: u32| m.rd32(rec + a) as i32;
+        Frame {
+            rot: std::array::from_fn(|r| std::array::from_fn(|k| d(0xc * r as u32 + 4 * k as u32))),
+            at: std::array::from_fn(|k| d(0x24 + 4 * k as u32)),
+        }
+    }
+
+    /// A point of the frame in the level (as `draw_players` 0x40c0ef places a player).
+    fn point(&self, p: &[i32; 3]) -> [i32; 3] {
+        std::array::from_fn(|r| {
+            let row: i64 = (0..3).map(|k| self.rot[r][k] as i64 * p[k] as i64).sum();
+            self.at[r].wrapping_add((row >> 12) as i32)
+        })
+    }
+
+    /// A point of the level in the frame (the rotation transposed, as the game does it at
+    /// 0x41419a).
+    fn local(&self, w: &[i32; 3]) -> [i32; 3] {
+        let d: [i64; 3] = std::array::from_fn(|r| w[r] as i64 - self.at[r] as i64);
+        std::array::from_fn(|k| {
+            let col: i64 = (0..3).map(|r| self.rot[r][k] as i64 * d[r]).sum();
+            (col >> 12) as i32
+        })
+    }
+}
+
+/// The matrix record a player is drawn through (0x40c0c6): that of the path object it is on
+/// (`[player + 0x84]`, its record at +0x24), unless its flag 0x2000 is set.
+fn rider_record(o: u32) -> Option<u32> {
+    let m = mem();
+    if m.rd32(o + 0x1c) & 0x2000 != 0 {
+        return None;
+    }
+    let on = m.rd32(o + 0x84);
+    let rec = if on >= 0x10000 { m.rd32(on + 0x24) } else { 0 };
+    (rec >= 0x10000).then_some(rec)
+}
 
 #[derive(Default)]
 struct Noted {
@@ -168,10 +237,16 @@ fn read_pose(o: u32, player: bool) -> Option<Pose> {
     } else {
         Rot::None
     };
+    let place: [i32; 3] = std::array::from_fn(|k| d(at + 4 * k as u32));
+    let on = player
+        .then(|| rider_record(o))
+        .flatten()
+        .map(|rec| (rec, Frame::read(rec).point(&place)));
     Some(Pose {
         at_offset: at,
-        at: std::array::from_fn(|k| d(at + 4 * k as u32)),
+        at: place,
         rot,
+        on,
     })
 }
 
@@ -361,8 +436,9 @@ fn mix_turn(a: i32, b: i32, alpha: u32) -> Option<i32> {
 }
 
 fn mix_pose(a: &Pose, b: &Pose, alpha: u32) -> Option<Pose> {
-    // (another kind of object now at the same address)
-    if a.at_offset != b.at_offset || !near(&a.at, &b.at) {
+    // (another kind of object now at the same address; a player on a path object: how far it
+    // went in the level, the platform's step in it)
+    if a.at_offset != b.at_offset || !near(&a.world(), &b.world()) {
         return None;
     }
     // a turn too fast to mix (or none known): the newest, the place still mixed
@@ -379,11 +455,64 @@ fn mix_pose(a: &Pose, b: &Pose, alpha: u32) -> Option<Pose> {
         }
         _ => b.rot,
     };
+    // places in two frames (stepped on a platform, or off it) do not mix: the newest
+    // (`place_riders` puts the player between the two in the level)
+    let same_frame = a.on.map(|on| on.0) == b.on.map(|on| on.0);
     Some(Pose {
         at_offset: b.at_offset,
-        at: mix3(&a.at, &b.at, alpha),
+        at: if same_frame {
+            mix3(&a.at, &b.at, alpha)
+        } else {
+            b.at
+        },
         rot,
+        on: b.on,
     })
+}
+
+/// The players on path objects in the picture being drawn: where each is in the level, between
+/// the last two logic frames (`place` works it out, `place_riders` puts them there).
+static RIDERS: Mutex<Vec<(u32, [i32; 3])>> = Mutex::new(Vec::new());
+
+/// The most a place may be off (a step of each axis) after going into a record's frame and back:
+/// more, and the record is no plain rotation (scaled): the place is left as it is.
+const FRAME_ERROR: i64 = 16;
+
+/// Where a player on a path object is drawn between two logic frames: between its places in
+/// the level in the two (not a jump).
+fn rider_place(a: &Pose, b: &Pose, alpha: u32) -> Option<[i32; 3]> {
+    if a.on.is_none() && b.on.is_none() {
+        return None;
+    }
+    let (wa, wb) = (a.world(), b.world());
+    near(&wa, &wb).then(|| mix3(&wa, &wb, alpha))
+}
+
+/// A place of the level in a record's frame, if the record takes it back to the same place.
+fn frame_place(f: &Frame, w: &[i32; 3]) -> Option<[i32; 3]> {
+    let p = f.local(w);
+    let back = f.point(&p);
+    (0..3)
+        .all(|k| (back[k] as i64 - w[k] as i64).abs() <= FRAME_ERROR)
+        .then_some(p)
+}
+
+/// In a picture, after the level's tree and before the players are drawn: the players on path
+/// objects at their places in the level between the last two logic frames, through the matrix
+/// records as the picture's tree left them (the picture puts it all back).
+pub fn place_riders() {
+    let m = mem();
+    for (o, w) in RIDERS.lock().unwrap().drain(..) {
+        let p = match rider_record(o) {
+            Some(rec) => frame_place(&Frame::read(rec), &w),
+            None => Some(w),
+        };
+        if let Some(p) = p {
+            for (k, v) in p.iter().enumerate() {
+                m.wr32(o + 0x10 + 4 * k as u32, *v as u32);
+            }
+        }
+    }
 }
 
 /// Before a picture is drawn: everything at `alpha` / 256 of the way from the last logic frame
@@ -391,6 +520,8 @@ fn mix_pose(a: &Pose, b: &Pose, alpha: u32) -> Option<Pose> {
 /// logic frame left it.
 pub fn place(alpha: Option<u32>) {
     *FRACTIONS.lock().unwrap() = [0.0; 3];
+    let mut riders = RIDERS.lock().unwrap();
+    riders.clear();
     let Some(alpha) = alpha else {
         return;
     };
@@ -409,6 +540,9 @@ pub fn place(alpha: Option<u32>) {
     for &(o, player, prev, cur) in &n.moving {
         if read_pose(o, player) != Some(cur) {
             continue;
+        }
+        if let Some(w) = rider_place(&prev, &cur, alpha) {
+            riders.push((o, w));
         }
         let drawn = match mix_pose(&prev, &cur, alpha) {
             Some(p) => {
@@ -586,6 +720,92 @@ pub fn sample() -> String {
     )
 }
 
+/// For a picture log, as the players are drawn: the player in control's flags (`+0x1c`), the path
+/// object it is on (`+0x84`), its place there, that object's place (its matrix record's) and the
+/// player's place in the level.
+pub fn sample_rider() -> String {
+    let m = mem();
+    let o = m.rd32(PLAYER.at());
+    if o < 0x10000 {
+        return "-".to_string();
+    }
+    let p: [i32; 3] = std::array::from_fn(|k| m.rd32(o + 0x10 + 4 * k as u32) as i32);
+    let on = m.rd32(o + 0x84);
+    let (t, w) = match rider_record(o).map(Frame::read) {
+        Some(f) => (f.at, f.point(&p)),
+        None => ([0; 3], p),
+    };
+    format!(
+        "{:x} {on:x} {} {} {} {} {} {} {} {} {}",
+        m.rd32(o + 0x1c),
+        p[0],
+        p[1],
+        p[2],
+        t[0],
+        t[1],
+        t[2],
+        w[0],
+        w[1],
+        w[2]
+    )
+}
+
+/// The path objects (kind 9) of the level's tree: where their matrix records were after the last
+/// logic frame, and those that moved in it (`--places-log`).
+static PATHS: Mutex<(Option<HashMap<u32, [i32; 3]>>, Vec<u32>)> = Mutex::new((None, Vec::new()));
+
+/// For a places log, after a logic frame: the path objects that moved in it (address, place and
+/// step; the first few), and how many there are.
+pub fn paths_noted() -> String {
+    let m = mem();
+    let now: HashMap<u32, [i32; 3]> = objects()
+        .into_iter()
+        .filter(|&(o, player)| !player && m.rd8(o + 0xc) == 9 && m.rd32(o + 0x24) >= 0x10000)
+        .map(|(o, _)| (o, Frame::read(m.rd32(o + 0x24)).at))
+        .collect();
+    let mut paths = PATHS.lock().unwrap();
+    let mut moved: Vec<(u32, [i32; 3], [i32; 3])> = Vec::new();
+    if let Some(before) = &paths.0 {
+        for (&o, t) in &now {
+            if let Some(b) = before.get(&o).filter(|b| *b != t) {
+                moved.push((o, *t, std::array::from_fn(|k| t[k] - b[k])));
+            }
+        }
+    }
+    moved.sort();
+    let text = moved
+        .iter()
+        .take(4)
+        .map(|(o, t, d)| {
+            format!(
+                "{o:x}:{},{},{}:{},{},{}",
+                t[0], t[1], t[2], d[0], d[1], d[2]
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    let line = format!("{} paths, {} moved {text}", now.len(), moved.len());
+    *paths = (Some(now), moved.iter().take(4).map(|p| p.0).collect());
+    line
+}
+
+/// For a picture log, after drawing: where the picture put the path objects that moved in the
+/// last logic frame (`paths_noted`'s).
+pub fn paths_drawn() -> String {
+    let m = mem();
+    PATHS
+        .lock()
+        .unwrap()
+        .1
+        .iter()
+        .map(|&o| {
+            let t = Frame::read(m.rd32(o + 0x24)).at;
+            format!("{o:x}:{},{},{}", t[0], t[1], t[2])
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// Builds the camera's matrix (0x46ce90: rotation, then the translation at `CAMERA_TRANSLATION`)
 /// from `VIEW`, in each picture.
 pub const CAMERA_MATRIX: Us = Us(0x412000);
@@ -684,6 +904,82 @@ mod tests {
         assert_eq!(mix_turn(100, 4000, 192), Some(4049)); // 100 - 147, wrapped
         // a turn of more than 60° in a frame: not mixed
         assert_eq!(mix_turn(0, 2048, 128), None);
+    }
+
+    fn pose(at: [i32; 3], on: Option<(u32, [i32; 3])>) -> Pose {
+        Pose {
+            at_offset: 0x10,
+            at,
+            rot: Rot::None,
+            on,
+        }
+    }
+
+    /// A quarter turn about y, at a place.
+    fn turned(at: [i32; 3]) -> Frame {
+        Frame {
+            rot: [[0, 0, 4096], [0, 4096, 0], [-4096, 0, 0]],
+            at,
+        }
+    }
+
+    #[test]
+    fn frame_there_and_back() {
+        let f = turned([1000, -200, 30]);
+        let p = [5, 6, 7];
+        assert_eq!(f.point(&p), [1007, -194, 25]);
+        assert_eq!(f.local(&f.point(&p)), p);
+        assert_eq!(frame_place(&f, &[1007, -194, 25]), Some(p));
+        // a scaled record does not take the place back: left alone
+        let scaled = Frame {
+            rot: [[8192, 0, 0], [0, 8192, 0], [0, 0, 8192]],
+            at: [0; 3],
+        };
+        assert_eq!(frame_place(&scaled, &[4000, 0, 0]), None);
+    }
+
+    #[test]
+    fn rider_stands_on_a_moving_platform() {
+        // the same place on the platform in both frames, the platform 300 down and 40 along
+        let a = pose([10, 20, 30], Some((0x1000000, [1010, 520, 30])));
+        let b = pose([10, 20, 30], Some((0x1000000, [1050, 820, 30])));
+        // in the platform's frame nothing to mix
+        assert_eq!(mix_pose(&a, &b, 64).unwrap().at, [10, 20, 30]);
+        // in the level a quarter of the platform's step, whatever its record is in the picture
+        let w = rider_place(&a, &b, 64).unwrap();
+        assert_eq!(w, [1020, 595, 30]);
+        // the picture's tree put the record there: the same place on the platform
+        let mixed = Frame {
+            rot: [[4096, 0, 0], [0, 4096, 0], [0, 0, 4096]],
+            at: [1010, 575, 0],
+        };
+        assert_eq!(frame_place(&mixed, &w), Some([10, 20, 30]));
+        // the record still the newest frame's (the tree did not write it, or the game kept the
+        // player's height): the player is drawn at the same place in the level
+        let newest = Frame {
+            at: [1040, 800, 0],
+            ..mixed
+        };
+        assert_eq!(newest.point(&frame_place(&newest, &w).unwrap()), w);
+    }
+
+    #[test]
+    fn rider_steps_on_and_off() {
+        // on the ground at 5000, then on a platform: places in two frames
+        let a = pose([5000, 100, 0], None);
+        let b = pose([10, 20, 30], Some((0x1000000, [5040, 100, 0])));
+        assert_eq!(mix_pose(&a, &b, 128).unwrap().at, [10, 20, 30]);
+        assert_eq!(rider_place(&a, &b, 128), Some([5020, 100, 0]));
+        assert_eq!(mix_pose(&b, &a, 128).unwrap().at, [5000, 100, 0]);
+        assert_eq!(rider_place(&b, &a, 128), Some([5020, 100, 0]));
+        // nobody on a platform: as before
+        let c = pose([5100, 100, 0], None);
+        assert_eq!(rider_place(&a, &c, 128), None);
+        assert_eq!(mix_pose(&a, &c, 128).unwrap().at, [5050, 100, 0]);
+        // put back to a start: a jump, not mixed
+        let far = pose([10, 20, 30], Some((0x1000000, [900_000, 0, 0])));
+        assert_eq!(rider_place(&a, &far, 128), None);
+        assert_eq!(mix_pose(&a, &far, 128), None);
     }
 
     #[test]
